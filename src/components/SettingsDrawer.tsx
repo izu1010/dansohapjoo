@@ -278,7 +278,7 @@ export function SettingsDrawer({
                 <input
                   type="range"
                   min={0}
-                  max={12000}
+                  max={Math.max(25000, Math.ceil((song.sync.mainStart + 6) * 1000))}
                   step={10}
                   value={Math.round(sync.mainStart * 1000)}
                   onChange={(e) => updateSync({ mainStart: Number(e.target.value) / 1000 })}
@@ -315,8 +315,8 @@ export function SettingsDrawer({
                 </button>
                 <input
                   type="range"
-                  min={400}
-                  max={900}
+                  min={350}
+                  max={1200}
                   step={5}
                   value={Math.round(sync.beatDur * 1000)}
                   onChange={(e) => updateSync({ beatDur: Number(e.target.value) / 1000 })}
@@ -325,7 +325,7 @@ export function SettingsDrawer({
                 <button
                   type="button"
                   onClick={() =>
-                    updateSync({ beatDur: Number(Math.min(1.0, sync.beatDur + 0.01).toFixed(3)) })
+                    updateSync({ beatDur: Number(Math.min(1.2, sync.beatDur + 0.01).toFixed(3)) })
                   }
                   className="btn-3d-surface min-h-[36px] px-2.5 rounded-xl bg-[#FFFDF8] border border-[#D8CBB4] text-[12px] font-bold cursor-pointer"
                 >

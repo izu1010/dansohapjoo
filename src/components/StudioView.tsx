@@ -345,11 +345,13 @@ export function StudioView({
                   {targetPitch.name}
                 </span>
                 <span
-                  className={`font-hanja text-[22px] font-bold leading-none opacity-80 ${
+                  className={`font-hanja text-[20px] font-bold leading-none opacity-80 ${
                     targetPitch.isHigh ? 'text-[#B45614]' : 'text-[#1E664B]'
                   }`}
                 >
-                  {targetPitch.hanja}
+                  {targetPitch.altHanja
+                    ? `${targetPitch.hanja}(${targetPitch.altHanja})`
+                    : targetPitch.hanja}
                 </span>
               </div>
               <span className="text-[12px] font-bold text-[#6E6355]">
@@ -394,8 +396,8 @@ export function StudioView({
 
         {/* 율명 레인 라벨 + 메인 가로 스크롤 Canvas */}
         <div className="card-hanji-sm flex-1 min-w-0 rounded-[22px] flex overflow-hidden">
-          {/* 율명 레인 라벨 (아래→위 중 仲·임 林·무 無·황 潢·태 汰 / 청중 仲'~청태 汰') */}
-          <div className="w-[86px] shrink-0 flex flex-col border-r-2 border-[#E3D7C3] bg-[#F7F1E5]">
+          {/* 율명 레인 라벨 (아래→위 중 仲·임 林·무 無·황 潢·태 汰 / 청중 仲'·沖~청태 汰') */}
+          <div className="w-[104px] shrink-0 flex flex-col border-r-2 border-[#E3D7C3] bg-[#F7F1E5]">
             <div className="h-[38px] shrink-0 border-b border-[#E3D7C3] flex items-center justify-center text-[11px] font-bold text-[#6E6355]">
               율명
             </div>
@@ -416,9 +418,9 @@ export function StudioView({
                           : 'text-[#1E664B]/90'
                     }`}
                   >
-                    <span className="font-display text-[14.5px] leading-none">{p.name}</span>
-                    <span className="font-hanja text-[12px] font-semibold leading-none opacity-75">
-                      {p.hanja}
+                    <span className="font-display text-[14px] leading-none">{p.name}</span>
+                    <span className="font-hanja text-[11.5px] font-semibold leading-none opacity-75">
+                      {p.altHanja ? `${p.hanja}·${p.altHanja}` : p.hanja}
                     </span>
                   </div>
                 );
@@ -429,7 +431,11 @@ export function StudioView({
               className="shrink-0 border-t border-[#E3D7C3] flex items-center justify-center text-[11px] font-bold text-[#6E6355]"
               style={{ height: settings.showJanggu ? 62 : 28 }}
             >
-              {settings.showJanggu ? '장구' : ''}
+              {settings.showJanggu
+                ? song.jangdanName.includes('박자') || sync.sobaksPerBeat >= 6
+                  ? '박자'
+                  : '장구'
+                : ''}
             </div>
           </div>
 
@@ -437,6 +443,7 @@ export function StudioView({
           <div className="flex-1 min-w-0 h-full">
             <ScoreCanvas
               songId={song.id}
+              jangdanName={song.jangdanName}
               jangguBeats={song.jangguBeats}
               attribution={song.attribution}
               notes={notes}
@@ -501,7 +508,7 @@ export function StudioView({
         {/* 동적 구간 연습 세그먼트 + 타임라인 스크러버 */}
         <div className="flex-1 min-w-0 flex flex-col gap-1">
           <div className="flex items-center justify-between gap-2">
-            <div className="inline-flex items-center gap-1 bg-[#F2E9DA] rounded-full p-0.5 border border-[#E3D7C3]">
+            <div className="inline-flex items-center gap-0.5 bg-[#F2E9DA] rounded-full p-0.5 border border-[#E3D7C3] overflow-x-auto max-w-full">
               {song.sections.map((sec) => {
                 const active = sectionId === sec.id;
                 return (
@@ -509,7 +516,7 @@ export function StudioView({
                     key={sec.id}
                     type="button"
                     onClick={() => onChangeSection(sec.id)}
-                    className={`min-h-[24px] px-2.5 rounded-full text-[11.5px] font-bold cursor-pointer whitespace-nowrap transition-colors ${
+                    className={`min-h-[24px] px-2 rounded-full text-[11px] font-bold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
                       active
                         ? 'bg-[#2F8F6B] text-white'
                         : 'text-[#6E6355] hover:text-[#2E2A25]'

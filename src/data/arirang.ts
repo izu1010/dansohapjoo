@@ -2,6 +2,8 @@ export interface PitchInfo {
   index: number;
   name: string;
   hanja: string;
+  /** 원악보 표기 보조 한자 (예: 청중 沖, 청임 淋) */
+  altHanja?: string;
   isHigh: boolean;
   /** 제1공(뒤 엄지), 제2~5공(앞 위→아래). true = 막기(●), false = 열기(○) */
   holes: [boolean, boolean, boolean, boolean, boolean];
@@ -147,6 +149,7 @@ export const PITCHES: PitchInfo[] = [
     index: 5,
     name: '청중',
     hanja: "仲'",
+    altHanja: '沖',
     isHigh: true,
     holes: [true, true, true, true, false],
     breathLabel: '↑ 강하게 · 역취',
@@ -157,6 +160,7 @@ export const PITCHES: PitchInfo[] = [
     index: 6,
     name: '청임',
     hanja: "林'",
+    altHanja: '淋',
     isHigh: true,
     holes: [true, true, true, false, false],
     breathLabel: '↑ 강하게 · 역취',

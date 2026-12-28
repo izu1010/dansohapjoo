@@ -84,10 +84,15 @@ export function useDualAudioEngine({
   const lastFrameRef = useRef<number>(0);
   const silentTimeRef = useRef<number>(0);
   const isPlayingRef = useRef(false);
+  const durationRef = useRef<number>(defaultDuration || AUDIO_INFO.totalDuration);
   const sectionBoundsRef = useRef(sectionBounds);
   const onEndedRef = useRef(onEnded);
   const customUrlsRef = useRef<{ full?: string; mr?: string }>({});
   const lastSongIdRef = useRef<string>(songId);
+
+  useEffect(() => {
+    durationRef.current = duration;
+  }, [duration]);
 
   const fullStateRef = useRef<TrackLoadState>(fullState);
   const mrStateRef = useRef<TrackLoadState>(mrState);
@@ -297,36 +302,68 @@ export function useDualAudioEngine({
     setFullState('loading');
     setMrState('loading');
 
+    const updateCombinedDuration = () => {
+      if (cancelled) return;
+      const fDur =
+        Number.isFinite(fullEl.duration) && fullEl.duration > 1 ? fullEl.duration : null;
+      const mDur =
+        Number.isFinite(mrEl.duration) && mrEl.duration > 1 ? mrEl.duration : null;
+      if (fDur !== null && mDur !== null) {
+        const minDur = Math.min(fDur, mDur);
+        durationRef.current = minDur;
+        setDuration(minDur);
+      } else if (fDur !== null) {
+        durationRef.current = fDur;
+        setDuration(fDur);
+      } else if (mDur !== null) {
+        durationRef.current = mDur;
+        setDuration(mDur);
+      }
+    };
+
     const handleFullReady = () => {
       if (cancelled) return;
       setFullState('ready');
-      if (Number.isFinite(fullEl.duration) && fullEl.duration > 1) {
-        setDuration(fullEl.duration);
-      }
+      updateCombinedDuration();
     };
     const handleFullError = () => {
       if (cancelled) return;
       setFullState('error');
+      updateCombinedDuration();
     };
     const handleMrReady = () => {
       if (cancelled) return;
       setMrState('ready');
-      if (Number.isFinite(mrEl.duration) && mrEl.duration > 1 && fullStateRef.current !== 'ready') {
-        setDuration(mrEl.duration);
-      }
+      updateCombinedDuration();
     };
     const handleMrError = () => {
       if (cancelled) return;
       setMrState('error');
+      updateCombinedDuration();
+    };
+    const handleTrackEnded = () => {
+      if (cancelled || !isPlayingRef.current) return;
+      const endPos = Math.min(
+        durationRef.current || defaultDuration || AUDIO_INFO.totalDuration,
+        silentTimeRef.current || durationRef.current,
+      );
+      silentTimeRef.current = endPos;
+      setCurrentTime(endPos);
+      pauseInternal();
+      onEndedRef.current?.();
     };
 
     fullEl.addEventListener('canplaythrough', handleFullReady, { once: true });
     fullEl.addEventListener('loadedmetadata', handleFullReady, { once: true });
+    fullEl.addEventListener('durationchange', updateCombinedDuration);
     fullEl.addEventListener('error', handleFullError, { once: true });
+    fullEl.addEventListener('ended', handleTrackEnded);
 
     mrEl.addEventListener('canplaythrough', handleMrReady, { once: true });
     mrEl.addEventListener('loadedmetadata', handleMrReady, { once: true });
+    mrEl.addEventListener('durationchange', updateCombinedDuration);
     mrEl.addEventListener('error', handleMrError, { once: true });
+    mrEl.addEventListener('ended', handleTrackEnded);
 
     fullEl.src = sources.fullUrl;
     mrEl.src = sources.mrUrl;
@@ -341,12 +378,16 @@ export function useDualAudioEngine({
       cancelled = true;
       fullEl.removeEventListener('canplaythrough', handleFullReady);
       fullEl.removeEventListener('loadedmetadata', handleFullReady);
+      fullEl.removeEventListener('durationchange', updateCombinedDuration);
       fullEl.removeEventListener('error', handleFullError);
+      fullEl.removeEventListener('ended', handleTrackEnded);
       mrEl.removeEventListener('canplaythrough', handleMrReady);
       mrEl.removeEventListener('loadedmetadata', handleMrReady);
+      mrEl.removeEventListener('durationchange', updateCombinedDuration);
       mrEl.removeEventListener('error', handleMrError);
+      mrEl.removeEventListener('ended', handleTrackEnded);
     };
-  }, [sources.fullUrl, sources.mrUrl]);
+  }, [defaultDuration, pauseInternal, sources.fullUrl, sources.mrUrl]);
 
   useEffect(() => {
     applyMix(false);
@@ -397,10 +438,13 @@ export function useDualAudioEngine({
       lastFrameRef.current = nowMs;
 
       const bounds = sectionBoundsRef.current;
-      const maxDur = duration || defaultDuration || AUDIO_INFO.totalDuration;
+      const maxDur = durationRef.current || duration || defaultDuration || AUDIO_INFO.totalDuration;
       const endPoint = isAllSection ? maxDur : Math.min(bounds.end, maxDur);
+      const trackFinished =
+        (fullReady && fullEl !== null && fullEl.ended) ||
+        (mrReady && mrEl !== null && mrEl.ended);
 
-      if (t >= endPoint - 0.01) {
+      if (trackFinished || t >= endPoint - 0.01) {
         silentTimeRef.current = endPoint;
         setCurrentTime(endPoint);
         pauseInternal();

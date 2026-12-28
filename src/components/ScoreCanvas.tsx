@@ -10,6 +10,7 @@ import {
 
 interface ScoreCanvasProps {
   songId: string;
+  jangdanName: string;
   jangguBeats: string[];
   attribution: string;
   notes: SongTimedNote[];
@@ -62,6 +63,7 @@ function drawRoundedRect(
 
 export function ScoreCanvas({
   songId,
+  jangdanName,
   jangguBeats,
   attribution,
   notes,
@@ -79,6 +81,7 @@ export function ScoreCanvas({
   const particlesRef = useRef<LeafParticle[]>([]);
   const lastHitNoteIdRef = useRef<number>(-1);
   const propsRef = useRef({
+    jangdanName,
     jangguBeats,
     attribution,
     notes,
@@ -93,6 +96,7 @@ export function ScoreCanvas({
   });
 
   propsRef.current = {
+    jangdanName,
     jangguBeats,
     attribution,
     notes,
@@ -276,7 +280,9 @@ export function ScoreCanvas({
         ctx.stroke();
 
         if (isJangdanStart && b < totalJeonggan) {
-          drawRoundedRect(ctx, x + 6, 8, 52, 22, 11);
+          const isMeasureMeter = p.jangdanName.includes('박자') || p.sync.sobaksPerBeat >= 6;
+          const unitLabel = isMeasureMeter ? '마디' : '장단';
+          drawRoundedRect(ctx, x + 6, 8, 56, 22, 11);
           ctx.fillStyle = jangdanNum <= halfJangdans ? '#E4F3EC' : '#FDF0E4';
           ctx.fill();
           ctx.strokeStyle = jangdanNum <= halfJangdans ? '#2F8F6B' : '#E8833A';
@@ -287,7 +293,7 @@ export function ScoreCanvas({
           ctx.font = '700 12px "NanumSquareRound", sans-serif';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillText(`${jangdanNum}장단`, x + 32, 19);
+          ctx.fillText(`${jangdanNum}${unitLabel}`, x + 34, 19);
         }
 
         if (p.showJanggu && b < totalJeonggan && p.jangguBeats.length > 0) {
@@ -316,21 +322,61 @@ export function ScoreCanvas({
         ctx.stroke();
       }
 
-      // 5. 숨표 (△ 숨, △ 마침)
+      // 5. 숨표 및 간주 안내 (△ 숨, △ 마침, △ 간주 (차임벨))
       for (const mark of p.restMarks) {
         const x = judgeX + (mark.tStart - p.currentTime) * pxPerSec;
-        if (x < -80 || x > width + 80) continue;
-        drawRoundedRect(ctx, x - 24, topPad + 8, 56, 24, 12);
-        ctx.fillStyle = '#FFF3F3';
-        ctx.fill();
-        ctx.strokeStyle = '#E05D5D';
-        ctx.lineWidth = 1.6;
-        ctx.stroke();
-        ctx.fillStyle = '#A83232';
-        ctx.font = '700 12px "NanumSquareRound", sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(mark.label, x + 4, topPad + 20);
+        const isInterlude = mark.label.includes('간주');
+        const interludeW = isInterlude ? beatsPerJangdan * p.sync.beatDur * pxPerSec : 0;
+        if (x + interludeW < -140 || x > width + 140) continue;
+
+        ctx.save();
+        if (isInterlude) {
+          // 1마디 간주 구간 강조 배경 띠 + 중앙 차임벨 배지
+          ctx.fillStyle = 'rgba(217, 155, 38, 0.14)';
+          ctx.fillRect(x, topPad, interludeW, plotH);
+
+          ctx.strokeStyle = 'rgba(217, 155, 38, 0.55)';
+          ctx.lineWidth = 1.8;
+          ctx.setLineDash([6, 4]);
+          ctx.beginPath();
+          ctx.moveTo(x, topPad);
+          ctx.lineTo(x, topPad + plotH);
+          ctx.moveTo(x + interludeW, topPad);
+          ctx.lineTo(x + interludeW, topPad + plotH);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          ctx.font = '700 13.5px "NanumSquareRound", sans-serif';
+          const pillW = Math.max(120, Math.ceil(ctx.measureText(mark.label).width) + 26);
+          const pillX = x + (interludeW - pillW) / 2;
+          const pillY = topPad + plotH * 0.44 - 16;
+
+          drawRoundedRect(ctx, pillX, pillY, pillW, 32, 16);
+          ctx.fillStyle = '#FDF4DC';
+          ctx.fill();
+          ctx.strokeStyle = '#D99B26';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+
+          ctx.fillStyle = '#8C5B0A';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(mark.label, pillX + pillW / 2, pillY + 16);
+        } else {
+          ctx.font = '700 12px "NanumSquareRound", sans-serif';
+          const pillW = Math.max(56, Math.ceil(ctx.measureText(mark.label).width) + 18);
+          drawRoundedRect(ctx, x - pillW / 2 + 4, topPad + 8, pillW, 24, 12);
+          ctx.fillStyle = '#FFF3F3';
+          ctx.fill();
+          ctx.strokeStyle = '#E05D5D';
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+          ctx.fillStyle = '#A83232';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(mark.label, x + 4, topPad + 20);
+        }
+        ctx.restore();
       }
 
       // 6. 리듬 바 렌더링 (정확히 x = judgeX + (note.tStart - currentTime) * pxPerSec)
@@ -423,6 +469,8 @@ export function ScoreCanvas({
         const hangulSize = p.rangeMode === 'basic5' ? 15 : 13;
         const hanjaSize = p.rangeMode === 'basic5' ? 12.5 : 11;
         const centerY = barY + barH / 2 + 0.5;
+        const hanjaFull =
+          pitch.altHanja && barW >= 82 ? `${pitch.hanja}(${pitch.altHanja})` : pitch.hanja;
 
         ctx.textBaseline = 'middle';
 
@@ -436,7 +484,7 @@ export function ScoreCanvas({
           ctx.save();
           ctx.globalAlpha = (isPast ? 0.45 : 1) * 0.85;
           ctx.font = `700 ${hanjaSize}px "Noto Serif KR", "NanumSquareRound", serif`;
-          ctx.fillText(pitch.hanja, x + 10 + hangulWidth + 4, centerY + 0.5);
+          ctx.fillText(hanjaFull, x + 10 + hangulWidth + 4, centerY + 0.5);
           ctx.restore();
         } else if (barW >= 32) {
           ctx.font = `700 ${hangulSize - 1}px "NanumSquareRound", "Noto Serif KR", sans-serif`;

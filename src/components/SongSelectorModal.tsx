@@ -150,7 +150,11 @@ export function SongSelectorModal({
                 <div className="flex items-center justify-between pt-2 border-t border-[#E6DAC6] text-[12.5px] font-bold text-[#6E6355]">
                   <span>{song.jangdanName}</span>
                   <span>
-                    {song.sync.totalJangdans}장단 · 기본 {song.defaultViewMode}음 화면
+                    {song.sync.totalJangdans}
+                    {song.jangdanName.includes('박자') || song.sync.sobaksPerBeat >= 6
+                      ? '마디'
+                      : '장단'}{' '}
+                    · 기본 {song.defaultViewMode}음 화면
                   </span>
                 </div>
               </button>
