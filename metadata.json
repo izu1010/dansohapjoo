@@ -1,0 +1,6 @@
+{
+  "name": "하모니 단소",
+  "description": "초등 국악 합주 교실 — 정간보와 운지법 그림, 장구 장단과 함께 아리랑을 배우고 연주하는 하모니 단소 웹 앱",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

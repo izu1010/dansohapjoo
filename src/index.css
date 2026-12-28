@@ -1,0 +1,212 @@
+@import "tailwindcss";
+
+@theme {
+  --color-hanji: #FAF6EE;
+  --color-card: #FFFDF8;
+  --color-border-warm: #E3D7C3;
+  --color-border-deep: #CFC0A8;
+  --color-bamboo: #2F8F6B;
+  --color-bamboo-soft: #E4F3EC;
+  --color-bamboo-deep: #1E664B;
+  --color-persimmon: #E8833A;
+  --color-persimmon-soft: #FDF0E4;
+  --color-persimmon-deep: #B45614;
+  --color-coral: #E05D5D;
+  --color-coral-soft: #FCEAEA;
+  --color-coral-deep: #A83232;
+  --color-gold: #D99B26;
+  --color-gold-soft: #FDF4DC;
+  --color-ink: #2E2A25;
+  --color-ink-muted: #6E6355;
+
+  --font-display: "Jua", "NanumSquareRound", "Noto Serif KR", sans-serif;
+  --font-body: "NanumSquareRound", "Gowun Dodum", "Noto Serif KR", sans-serif;
+  --font-hanja: "Noto Serif KR", "NanumSquareRound", serif;
+  --font-mono: "Space Mono", monospace;
+}
+
+.font-hanja {
+  font-family: "Noto Serif KR", "NanumSquareRound", serif;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button,
+  a,
+  input {
+    outline-color: #2F8F6B;
+  }
+}
+
+/* 따뜻한 한지 아이보리 배경 + 은은한 종이 격자 */
+.hanji-bg {
+  background-color: #FAF6EE;
+  background-image:
+    linear-gradient(to right, rgba(227, 215, 195, 0.34) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(227, 215, 195, 0.34) 1px, transparent 1px),
+    radial-gradient(circle at 14% 22%, rgba(232, 131, 58, 0.065) 0%, transparent 45%),
+    radial-gradient(circle at 86% 78%, rgba(47, 143, 107, 0.06) 0%, transparent 45%);
+  background-size: 28px 28px, 28px 28px, 100% 100%, 100% 100%;
+}
+
+/* 히어로 일러스트 한지 가장자리 페이드 마스크 */
+.hanji-mask {
+  -webkit-mask-image: radial-gradient(ellipse 92% 90% at 50% 50%, #000 68%, transparent 100%);
+  mask-image: radial-gradient(ellipse 92% 90% at 50% 50%, #000 68%, transparent 100%);
+}
+
+/* 초등학생 터치용 도톰한 3D 라운드 버튼 */
+.btn-3d-bamboo {
+  border-bottom-width: 5px;
+  border-bottom-color: #1A5C43;
+  box-shadow: 0 3px 0 rgba(26, 92, 67, 0.16);
+  transition: transform 90ms ease-out, border-bottom-width 90ms ease-out, background-color 140ms ease-out, box-shadow 90ms ease-out;
+}
+.btn-3d-bamboo:hover:not(:disabled) {
+  background-color: #277D5C;
+}
+.btn-3d-bamboo:active:not(:disabled) {
+  transform: translateY(3px);
+  border-bottom-width: 2px;
+  box-shadow: 0 1px 0 rgba(26, 92, 67, 0.16);
+}
+
+.btn-3d-coral {
+  border-bottom-width: 5px;
+  border-bottom-color: #A83232;
+  box-shadow: 0 3px 0 rgba(168, 50, 50, 0.18);
+  transition: transform 90ms ease-out, border-bottom-width 90ms ease-out, background-color 140ms ease-out;
+}
+.btn-3d-coral:active:not(:disabled) {
+  transform: translateY(3px);
+  border-bottom-width: 2px;
+}
+
+.btn-3d-persimmon {
+  border-bottom-width: 4px;
+  border-bottom-color: #B45614;
+  transition: transform 90ms ease-out, border-bottom-width 90ms ease-out, background-color 140ms ease-out;
+}
+.btn-3d-persimmon:active:not(:disabled) {
+  transform: translateY(2px);
+  border-bottom-width: 2px;
+}
+
+.btn-3d-surface {
+  border-bottom-width: 4px;
+  border-bottom-color: #CFC0A8;
+  transition: transform 90ms ease-out, border-bottom-width 90ms ease-out, background-color 140ms ease-out;
+}
+.btn-3d-surface:hover:not(:disabled) {
+  background-color: #F6EFE3;
+}
+.btn-3d-surface:active:not(:disabled) {
+  transform: translateY(2px);
+  border-bottom-width: 2px;
+}
+
+.btn-3d-coral-soft {
+  border-bottom-width: 4px;
+  border-bottom-color: #D88C8C;
+  transition: transform 90ms ease-out, border-bottom-width 90ms ease-out, background-color 140ms ease-out;
+}
+.btn-3d-coral-soft:active:not(:disabled) {
+  transform: translateY(2px);
+  border-bottom-width: 2px;
+}
+
+.btn-3d-gold {
+  border-bottom-width: 4px;
+  border-bottom-color: #9C6C10;
+  transition: transform 90ms ease-out, border-bottom-width 90ms ease-out, background-color 140ms ease-out;
+}
+.btn-3d-gold:active:not(:disabled) {
+  transform: translateY(2px);
+  border-bottom-width: 2px;
+}
+
+.card-hanji {
+  background-color: #FFFDF8;
+  border: 2px solid #E3D7C3;
+  box-shadow: 0 6px 0 #E7DCC8;
+}
+
+.card-hanji-sm {
+  background-color: #FFFDF8;
+  border: 2px solid #E3D7C3;
+  box-shadow: 0 4px 0 #E7DCC8;
+}
+
+.hero-title-shadow {
+  text-shadow: 0 4px 0 #E3D7C3;
+}
+
+/* 같은 음 연속 펄스 배지 */
+@keyframes sameNotePulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.07); }
+}
+.animate-same-note {
+  animation: sameNotePulse 0.9s ease-in-out infinite;
+}
+
+/* 슬라이더 커스텀 (한지·대나무 공방) */
+input[type="range"].hanji-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 10px;
+  border-radius: 9999px;
+  background: #ECE2D2;
+  border: 1.5px solid #D9CBB5;
+}
+input[type="range"].hanji-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 9999px;
+  background: #2F8F6B;
+  border: 3px solid #FFFDF8;
+  box-shadow: 0 2px 0 #1A5C43;
+  cursor: pointer;
+}
+input[type="range"].hanji-slider::-moz-range-thumb {
+  width: 24px;
+  height: 24px;
+  border-radius: 9999px;
+  background: #2F8F6B;
+  border: 3px solid #FFFDF8;
+  box-shadow: 0 2px 0 #1A5C43;
+  cursor: pointer;
+}
+
+/* 얇고 따뜻한 스크롤바 (모달/서랍 내부용) */
+.hanji-scroll::-webkit-scrollbar {
+  width: 8px;
+}
+.hanji-scroll::-webkit-scrollbar-track {
+  background: #F4EDE0;
+  border-radius: 9999px;
+}
+.hanji-scroll::-webkit-scrollbar-thumb {
+  background: #D4C5AC;
+  border-radius: 9999px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
