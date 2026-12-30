@@ -8,6 +8,7 @@ import {
 import {
   BambooLeafDecorLeft,
   BambooLeafDecorRight,
+  CheckIcon,
   ChevronDownIcon,
   HelpIcon,
   MusicNoteIcon,
@@ -18,6 +19,9 @@ import {
 
 interface HomeViewProps {
   currentSong: SongData;
+  songs?: SongData[];
+  isCompactPhone?: boolean;
+  onSelectSong?: (song: SongData) => void;
   onStartEnsemble: () => void;
   onStartSolo: () => void;
   onOpenSongSelector: () => void;
@@ -80,6 +84,9 @@ function PastelFallbackIllustration() {
 
 export function HomeView({
   currentSong,
+  songs = [],
+  isCompactPhone = false,
+  onSelectSong,
   onStartEnsemble,
   onStartSolo,
   onOpenSongSelector,
@@ -89,9 +96,169 @@ export function HomeView({
   const [imgFailed, setImgFailed] = useState(false);
   const difficulty = useMemo(() => analyzeSongDifficulty(currentSong), [currentSong]);
   const diffTone = getDifficultyTone(difficulty.level);
+  const songDifficultyMap = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof analyzeSongDifficulty>>();
+    for (const s of songs) {
+      map.set(s.id, analyzeSongDifficulty(s));
+    }
+    return map;
+  }, [songs]);
+
+  if (isCompactPhone) {
+    const cardSongs = songs.length > 0 ? songs : [currentSong];
+    return (
+      <div className="relative h-dvh-safe w-screen overflow-hidden safe-area-pad flex flex-col">
+        <div className="flex-1 min-h-0 flex gap-2.5 px-1.5 py-1">
+          {/* 좌측: 컴팩트 브랜드 + 선택 곡 요약 + 핵심 시작 버튼 */}
+          <section className="w-[41%] min-w-[238px] max-w-[320px] flex flex-col justify-between gap-2 shrink-0">
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center justify-between gap-1.5">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <BambooLeafDecorLeft className="w-6 h-4.5 shrink-0" />
+                  <h1 className="hero-title-shadow font-display text-[26px] leading-none text-[#A85312] tracking-tight whitespace-nowrap">
+                    하모니 단소
+                  </h1>
+                </div>
+                <span className="px-2 py-0.5 rounded-full bg-[#E4F3EC] border border-[#2F8F6B]/60 text-[10px] font-extrabold text-[#1E664B] whitespace-nowrap shrink-0">
+                  5음 전용
+                </span>
+              </div>
+
+              {/* 현재 선택된 곡 요약 카드 */}
+              <div className="rounded-2xl bg-[#FFFDF8] border-2 border-[#E3D7C3] px-2.5 py-2 flex flex-col gap-1">
+                <div className="flex items-center justify-between gap-1.5">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <MusicNoteIcon className="w-3.5 h-3.5 text-[#E8833A] shrink-0" />
+                    <span className="font-display text-[17px] text-[#2E2A25] leading-none truncate">
+                      {currentSong.title}
+                    </span>
+                  </div>
+                  <span
+                    className={`px-1.5 py-0.5 rounded-full border text-[10px] font-extrabold whitespace-nowrap shrink-0 ${diffTone.badgeClass}`}
+                  >
+                    {difficulty.starsText} {difficulty.label}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1 flex-wrap">
+                  <span className="text-[10.5px] font-bold text-[#6E6355] whitespace-nowrap">
+                    {currentSong.jangdanName}
+                  </span>
+                  <span className="text-[#D4C5AC]">·</span>
+                  <span className="text-[10.5px] font-mono font-bold text-[#5D5244] whitespace-nowrap">
+                    추천 {formatRecommendedSpeed(difficulty.recommendedSpeed)}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* 시작 & 보조 버튼 */}
+            <div className="flex flex-col gap-1.5">
+              <button
+                type="button"
+                onClick={onStartEnsemble}
+                className="btn-3d-bamboo w-full min-h-[44px] px-4 rounded-full bg-[#2F8F6B] border-2 border-[#1E664B] text-white inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
+              >
+                <PlayIcon className="w-5 h-5 shrink-0" />
+                <span className="font-display text-[19px] leading-none">합주 시작하기</span>
+              </button>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={onStartSolo}
+                  className="btn-3d-surface flex-1 min-h-[36px] px-2 rounded-full bg-[#FFFDF8] border-2 border-[#E3D7C3] text-[#2E2A25] inline-flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
+                >
+                  <PersonIcon className="w-3.5 h-3.5 text-[#2F8F6B] shrink-0" />
+                  <span className="font-bold text-[11.5px]">혼자 연습</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onOpenHowTo}
+                  className="btn-3d-coral-soft flex-1 min-h-[36px] px-2 rounded-full bg-[#FCEAEA] border-2 border-[#E05D5D] text-[#9E2E2E] inline-flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
+                >
+                  <HelpIcon className="w-3.5 h-3.5 text-[#C93B3B] shrink-0" />
+                  <span className="font-bold text-[11.5px]">사용법</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onOpenSettings}
+                  aria-label="선생님 설정"
+                  className="btn-3d-surface w-9 h-9 rounded-full bg-[#FFFDF8] border-2 border-[#E3D7C3] text-[#5D5244] inline-flex items-center justify-center cursor-pointer shrink-0"
+                >
+                  <SettingsIcon className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          </section>
+
+          {/* 우측: 2열 컴팩트 곡 선택 그리드 (잘림 없이 스크롤 지원) */}
+          <section className="flex-1 min-w-0 flex flex-col min-h-0 rounded-[20px] bg-[#FFFDF8]/75 border-2 border-[#E3D7C3] p-2">
+            <div className="flex items-center justify-between px-1 pb-1.5 shrink-0">
+              <span className="text-[11.5px] font-extrabold text-[#5D5244]">
+                연주할 곡 고르기 ({cardSongs.length}곡)
+              </span>
+              <span className="text-[10px] font-bold text-[#8B7E6C]">
+                카드 탭으로 바로 변경
+              </span>
+            </div>
+
+            <div className="flex-1 min-h-0 grid grid-cols-2 gap-1.5 overflow-y-auto hanji-scroll pr-0.5">
+              {cardSongs.map((song) => {
+                const isSelected = song.id === currentSong.id;
+                const sDiff = songDifficultyMap.get(song.id) ?? analyzeSongDifficulty(song);
+                const sTone = getDifficultyTone(sDiff.level);
+                return (
+                  <button
+                    key={song.id}
+                    type="button"
+                    onClick={() => {
+                      if (onSelectSong) onSelectSong(song);
+                      else onOpenSongSelector();
+                    }}
+                    className={`text-left rounded-2xl px-2.5 py-2 border-2 flex flex-col justify-between gap-1 cursor-pointer transition-colors ${
+                      isSelected
+                        ? 'bg-[#F0FAF5] border-[#2F8F6B]'
+                        : 'bg-[#FFFDF8] border-[#E3D7C3] hover:bg-[#FAF4E8]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span
+                        className={`px-1.5 py-0.5 rounded-full border text-[9.5px] font-extrabold whitespace-nowrap ${sTone.badgeClass}`}
+                      >
+                        {sDiff.starsText} {sDiff.label}
+                      </span>
+                      {isSelected && (
+                        <span className="inline-flex items-center gap-0.5 text-[9.5px] font-extrabold text-[#1E664B] whitespace-nowrap">
+                          <CheckIcon className="w-3 h-3" />
+                          <span>선택</span>
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="font-display text-[15px] text-[#2E2A25] leading-tight truncate">
+                      {song.number}. {song.title}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-1 text-[10px] font-bold text-[#6E6355]">
+                      <span className="truncate">{song.jangdanName}</span>
+                      <span className="font-mono whitespace-nowrap shrink-0">
+                        {formatRecommendedSpeed(sDiff.recommendedSpeed)}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden flex flex-col justify-between px-7 py-5 lg:px-10 lg:py-6 max-w-[1440px] mx-auto">
+    <div className="relative h-dvh-safe w-screen overflow-hidden flex flex-col justify-between px-7 py-5 lg:px-10 lg:py-6 max-w-[1440px] mx-auto">
       {/* 상단 안내 */}
       <div className="flex items-center justify-between min-h-[38px] shrink-0">
         <div className="text-[13.5px] font-bold text-[#6E6355]">

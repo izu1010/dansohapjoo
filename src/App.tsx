@@ -25,11 +25,14 @@ import {
   type SongSyncConfig,
 } from './data/songs';
 import { useDualAudioEngine, type AudioLoopConfig } from './hooks/useDualAudioEngine';
+import { useIsCompactPhone } from './hooks/useIsCompactPhone';
 import { useRecorder } from './hooks/useRecorder';
+import { useWakeLock } from './hooks/useWakeLock';
 import { HomeView } from './components/HomeView';
 import { HowToPlayModal } from './components/HowToPlayModal';
 import { EarphoneTipModal, MicErrorModal } from './components/RecordingModals';
 import { ReplayModal } from './components/ReplayModal';
+import { RotateToLandscapeOverlay } from './components/RotateToLandscapeOverlay';
 import { SettingsDrawer } from './components/SettingsDrawer';
 import { SongSelectorModal } from './components/SongSelectorModal';
 import { StudioView } from './components/StudioView';
@@ -71,12 +74,21 @@ export default function App() {
   });
   const [loopPresetMeasures, setLoopPresetMeasures] = useState<1 | 2 | 4 | null>(null);
 
+  const { isCompactPhone, isPortrait } = useIsCompactPhone();
+  const [portraitNotice, setPortraitNotice] = useState<'none' | 'paused' | 'recording_stopped'>(
+    'none',
+  );
+  const [portraitToast, setPortraitToast] = useState<string | null>(null);
+
   const [songSelectorOpen, setSongSelectorOpen] = useState(false);
   const [howToOpen, setHowToOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [earphoneOpen, setEarphoneOpen] = useState(false);
   const [replayOpen, setReplayOpen] = useState(false);
   const [selectedTakeId, setSelectedTakeId] = useState<string | null>(null);
+
+  // 스마트폰에서는 항상 5음 모드로 고정 (태블릿/PC는 기존 설정 유지)
+  const effectiveRangeMode: RangeMode = isCompactPhone ? 'basic5' : rangeMode;
 
   const notes = useMemo(
     () => buildSongTimedNotes(currentSong, songSync),
@@ -153,6 +165,32 @@ export default function App() {
     () => getSongSectionBounds(currentSong, sectionId, songSync, audio.duration),
     [currentSong, sectionId, songSync, audio.duration],
   );
+
+  // 재생 중 모바일 화면 자동 꺼짐 방지 (지원 브라우저 한정)
+  useWakeLock(audio.isPlaying);
+
+  // 스마트폰에서 연주/녹음 도중 세로 모드로 회전하면 안전하게 일시정지 및 녹음 중단 안내
+  useEffect(() => {
+    if (isCompactPhone && isPortrait) {
+      if (recorder.isRecording) {
+        audio.pause();
+        void recorder.stopRecording();
+        setPortraitNotice('recording_stopped');
+        setPortraitToast('세로 화면 전환으로 녹음이 안전하게 중단되었어요.');
+      } else if (audio.isPlaying) {
+        audio.pause();
+        setPortraitNotice('paused');
+      }
+    } else if (!isPortrait && portraitNotice !== 'none') {
+      setPortraitNotice('none');
+    }
+  }, [audio, isCompactPhone, isPortrait, portraitNotice, recorder]);
+
+  useEffect(() => {
+    if (!portraitToast || isPortrait) return;
+    const timer = window.setTimeout(() => setPortraitToast(null), 3200);
+    return () => window.clearTimeout(timer);
+  }, [portraitToast, isPortrait]);
 
   // 곡 전환 시 재생·녹음·루프·위치·구간·뷰 모드 안전하게 초기화
   const handleSelectSong = useCallback(
@@ -393,7 +431,7 @@ export default function App() {
         speed,
         isLoopRec ? { startSec: loopConfig.startSec, endSec: loopConfig.endSec } : null,
         dansoOnAtStart,
-        rangeMode,
+        effectiveRangeMode,
       );
       if (started) {
         await audio.play(startAt);
@@ -404,10 +442,10 @@ export default function App() {
       currentSong.id,
       currentSong.title,
       dansoOn,
+      effectiveRangeMode,
       loopConfig.enabled,
       loopConfig.endSec,
       loopConfig.startSec,
-      rangeMode,
       recorder,
       sectionBounds.end,
       sectionBounds.start,
@@ -468,6 +506,9 @@ export default function App() {
       {view === 'home' ? (
         <HomeView
           currentSong={currentSong}
+          songs={SONGS}
+          isCompactPhone={isCompactPhone}
+          onSelectSong={handleSelectSong}
           onStartEnsemble={handleStartEnsemble}
           onStartSolo={handleStartSolo}
           onOpenSongSelector={() => setSongSelectorOpen(true)}
@@ -478,6 +519,7 @@ export default function App() {
         <StudioView
           song={currentSong}
           sync={songSync}
+          isCompactPhone={isCompactPhone}
           dansoOn={dansoOn}
           onToggleDanso={() =>
             setDansoOn((v) => {
@@ -490,8 +532,11 @@ export default function App() {
           }
           speed={speed}
           onChangeSpeed={setSpeed}
-          rangeMode={rangeMode}
-          onToggleRange={() => setRangeMode((v) => (v === 'all10' ? 'basic5' : 'all10'))}
+          rangeMode={effectiveRangeMode}
+          onToggleRange={() => {
+            if (isCompactPhone) return;
+            setRangeMode((v) => (v === 'all10' ? 'basic5' : 'all10'));
+          }}
           showFingeringCard={showFingeringCard}
           onToggleFingeringCard={() => setShowFingeringCard((v) => !v)}
           sectionId={sectionId}
@@ -537,14 +582,20 @@ export default function App() {
         open={songSelectorOpen}
         songs={SONGS}
         currentSongId={currentSong.id}
+        isCompactPhone={isCompactPhone}
         onSelectSong={handleSelectSong}
         onClose={() => setSongSelectorOpen(false)}
       />
 
-      <HowToPlayModal open={howToOpen} onClose={() => setHowToOpen(false)} />
+      <HowToPlayModal
+        open={howToOpen}
+        isCompactPhone={isCompactPhone}
+        onClose={() => setHowToOpen(false)}
+      />
 
       <SettingsDrawer
         open={settingsOpen}
+        isCompactPhone={isCompactPhone}
         onClose={() => setSettingsOpen(false)}
         song={currentSong}
         sync={songSync}
@@ -566,6 +617,7 @@ export default function App() {
       <EarphoneTipModal
         open={earphoneOpen}
         defaultAutoOff={true}
+        isCompactPhone={isCompactPhone}
         onCancel={() => setEarphoneOpen(false)}
         onConfirm={handleConfirmEarphone}
       />
@@ -574,6 +626,7 @@ export default function App() {
 
       <ReplayModal
         open={replayOpen}
+        isCompactPhone={isCompactPhone}
         onClose={() => setReplayOpen(false)}
         songTitle={currentSong.title}
         jangdanName={currentSong.jangdanName}
@@ -590,6 +643,20 @@ export default function App() {
         onRecordAgain={handleToggleRecord}
         onDeleteTake={recorder.deleteTake}
       />
+
+      {/* 세로→가로 복귀 시 녹음 중단 안내 토스트 */}
+      {portraitToast && !isPortrait && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[90] rounded-full bg-[#2E2A25] text-[#FFFDF8] border-2 border-[#E05D5D] px-4 py-2 text-[12px] font-bold shadow-lg whitespace-nowrap"
+        >
+          {portraitToast}
+        </div>
+      )}
+
+      {/* 일반 스마트폰 세로 모드 차단 안내 오버레이 */}
+      <RotateToLandscapeOverlay visible={isCompactPhone && isPortrait} notice={portraitNotice} />
     </>
   );
 }

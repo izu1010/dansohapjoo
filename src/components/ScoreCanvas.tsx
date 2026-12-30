@@ -36,6 +36,7 @@ interface ScoreCanvasProps {
   duration: number;
   loopConfig?: AudioLoopConfig;
   loopIteration?: number;
+  isCompactPhone?: boolean;
 }
 
 interface LeafParticle {
@@ -92,6 +93,7 @@ export function ScoreCanvas({
   sync,
   loopConfig,
   loopIteration = 0,
+  isCompactPhone = false,
 }: ScoreCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -117,6 +119,7 @@ export function ScoreCanvas({
     sync,
     loopConfig,
     loopIteration,
+    isCompactPhone,
   });
 
   propsRef.current = {
@@ -136,6 +139,7 @@ export function ScoreCanvas({
     sync,
     loopConfig,
     loopIteration,
+    isCompactPhone,
   };
 
   // 곡 전환 시 파티클과 히트 인덱스 즉시 초기화
@@ -164,8 +168,8 @@ export function ScoreCanvas({
 
     const resize = () => {
       const rect = container.getBoundingClientRect();
-      width = Math.max(300, Math.floor(rect.width));
-      height = Math.max(220, Math.floor(rect.height));
+      width = Math.max(260, Math.floor(rect.width));
+      height = Math.max(160, Math.floor(rect.height));
       canvas.width = Math.floor(width * dpr);
       canvas.height = Math.floor(height * dpr);
       canvas.style.width = `${width}px`;
@@ -187,16 +191,21 @@ export function ScoreCanvas({
       if (!ctx) return;
 
       const p = propsRef.current;
+      const compact = Boolean(p.isCompactPhone);
       const laneCount = p.rangeMode === 'basic5' ? 5 : 10;
-      const topPad = 38;
-      const jangguStripH = p.showJanggu ? 48 : 14;
-      const bottomPad = jangguStripH + 14;
-      const plotH = Math.max(120, height - topPad - bottomPad);
+      const topPad = compact ? 28 : 38;
+      const jangguStripH = p.showJanggu ? (compact ? 30 : 48) : compact ? 8 : 14;
+      const bottomPad = jangguStripH + (compact ? 6 : 14);
+      const plotH = Math.max(100, height - topPad - bottomPad);
       const laneH = plotH / laneCount;
-      const judgeX = Math.round(width * 0.23);
-      const basePxPerSec = Math.max(145, Math.min(240, width * 0.22));
+      const judgeX = Math.round(width * (compact ? 0.21 : 0.23));
+      const basePxPerSec = compact
+        ? Math.max(125, Math.min(200, width * 0.23))
+        : Math.max(145, Math.min(240, width * 0.22));
       const speedScale = p.speed > 1 ? 1 + (p.speed - 1) * 0.35 : 1;
-      const pxPerSec = Math.max(150, Math.min(320, basePxPerSec * speedScale));
+      const pxPerSec = compact
+        ? Math.max(130, Math.min(260, basePxPerSec * speedScale))
+        : Math.max(150, Math.min(320, basePxPerSec * speedScale));
 
       const beatsPerJangdan = Math.max(1, p.sync.beatsPerJangdan);
       const totalJeonggan = getTotalJeonggans(p.sync);
@@ -367,10 +376,17 @@ export function ScoreCanvas({
             fg = '#1E664B';
           }
 
-          ctx.font = '700 12px "NanumSquareRound", sans-serif';
-          const pillW = Math.max(48, Math.ceil(ctx.measureText(badgeText).width) + 18);
+          ctx.font = compact
+            ? '700 10.5px "NanumSquareRound", sans-serif'
+            : '700 12px "NanumSquareRound", sans-serif';
+          const pillW = Math.max(
+            compact ? 40 : 48,
+            Math.ceil(ctx.measureText(badgeText).width) + (compact ? 14 : 18),
+          );
+          const pillH = compact ? 19 : 22;
+          const pillY = compact ? 4.5 : 8;
           const pillX = x + 6;
-          drawRoundedRect(ctx, pillX, 8, pillW, 22, 11);
+          drawRoundedRect(ctx, pillX, pillY, pillW, pillH, pillH / 2);
           ctx.fillStyle = bg;
           ctx.fill();
           ctx.strokeStyle = border;
@@ -380,20 +396,30 @@ export function ScoreCanvas({
           ctx.fillStyle = fg;
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillText(badgeText, pillX + pillW / 2, 19);
+          ctx.fillText(badgeText, pillX + pillW / 2, pillY + pillH / 2 + 0.3);
         }
 
         if (p.showJanggu && b < totalJeonggan && p.jangguBeats.length > 0) {
-          const cellW = Math.max(24, (nextT - t) * pxPerSec);
+          const cellW = Math.max(20, (nextT - t) * pxPerSec);
           const isCurrentBeat = p.currentTime >= t && p.currentTime < nextT;
           if (isCurrentBeat) {
+            const insetY = compact ? 3 : 6;
             ctx.fillStyle = 'rgba(217, 155, 38, 0.22)';
-            drawRoundedRect(ctx, x + 2, height - jangguStripH + 6, cellW - 4, jangguStripH - 12, 10);
+            drawRoundedRect(
+              ctx,
+              x + 2,
+              height - jangguStripH + insetY,
+              cellW - 4,
+              jangguStripH - insetY * 2,
+              compact ? 7 : 10,
+            );
             ctx.fill();
           }
           const cueLabel = p.jangguBeats[b % p.jangguBeats.length];
           ctx.fillStyle = isCurrentBeat ? '#8C5B0A' : '#6E6355';
-          ctx.font = `${isCurrentBeat ? '700 14.5px' : '700 13px'} "NanumSquareRound", sans-serif`;
+          ctx.font = compact
+            ? `${isCurrentBeat ? '700 12px' : '700 11px'} "NanumSquareRound", sans-serif`
+            : `${isCurrentBeat ? '700 14.5px' : '700 13px'} "NanumSquareRound", sans-serif`;
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
           ctx.fillText(cueLabel, x + cellW / 2, height - jangguStripH / 2);
@@ -655,8 +681,10 @@ export function ScoreCanvas({
           if (!pitch) continue;
           const laneIndex = p.rangeMode === 'basic5' ? note.p % 5 : note.p;
           const laneY = topPad + (laneCount - 1 - laneIndex) * laneH;
-          const barH = Math.max(22, Math.min(laneH - 10, p.rangeMode === 'basic5' ? 44 : 30));
-          const highOffsetY = p.rangeMode === 'basic5' && pitch.isHigh ? -2.5 : 0;
+          const barH = compact
+            ? Math.max(18, Math.min(laneH - 6, 36))
+            : Math.max(22, Math.min(laneH - 10, p.rangeMode === 'basic5' ? 44 : 30));
+          const highOffsetY = p.rangeMode === 'basic5' && pitch.isHigh ? (compact ? -1.5 : -2.5) : 0;
           const barY = Math.max(topPad + 2, laneY + (laneH - barH) / 2 + highOffsetY);
 
           if (sameNoteGroupIds.has(note.id)) {
@@ -790,8 +818,8 @@ export function ScoreCanvas({
 
           // 바 안 율명 한글 + 정간보 한자(벡터 삼수변 조합) 표시 (가사 미표시)
           const baseTextColor = !p.dansoOn ? hollowText : '#FFFFFF';
-          const hangulSize = p.rangeMode === 'basic5' ? 14.5 : 12.5;
-          const hanjaSize = p.rangeMode === 'basic5' ? 12.5 : 11;
+          const hangulSize = compact ? 13 : p.rangeMode === 'basic5' ? 14.5 : 12.5;
+          const hanjaSize = compact ? 11 : p.rangeMode === 'basic5' ? 12.5 : 11;
           const centerY = barY + barH / 2 + 0.5;
 
           ctx.textBaseline = 'middle';
@@ -909,25 +937,29 @@ export function ScoreCanvas({
       // 9. 전주 / 간주 / 2절 안내 배지(상단 바 영역) & 예비박 카운트다운
       const countBeats = p.sync.countInBeats ?? Math.min(4, Math.max(2, beatsPerJangdan + 1));
       const drawCountInBox = (countNum: number) => {
-        const cx = judgeX + 92;
+        const cx = judgeX + (compact ? 74 : 92);
         const cy = topPad + plotH * 0.44;
+        const boxW = compact ? 112 : 144;
+        const boxH = compact ? 78 : 104;
         ctx.save();
-        drawRoundedRect(ctx, cx - 72, cy - 52, 144, 104, 24);
+        drawRoundedRect(ctx, cx - boxW / 2, cy - boxH / 2, boxW, boxH, compact ? 18 : 24);
         ctx.fillStyle = 'rgba(255, 253, 248, 0.95)';
         ctx.fill();
         ctx.strokeStyle = countNum === 1 ? '#E05D5D' : '#D99B26';
-        ctx.lineWidth = 3;
+        ctx.lineWidth = compact ? 2.5 : 3;
         ctx.stroke();
 
         ctx.fillStyle = countNum === 1 ? '#C93B3B' : '#B45614';
-        ctx.font = '700 48px "Jua", sans-serif';
+        ctx.font = compact ? '700 36px "Jua", sans-serif' : '700 48px "Jua", sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(String(countNum), cx, cy - 10);
+        ctx.fillText(String(countNum), cx, cy - (compact ? 8 : 10));
 
         ctx.fillStyle = '#2E2A25';
-        ctx.font = '700 14.5px "NanumSquareRound", sans-serif';
-        ctx.fillText(countNum === 1 ? '들숨! 준비' : '박자 맞추기', cx, cy + 30);
+        ctx.font = compact
+          ? '700 12px "NanumSquareRound", sans-serif'
+          : '700 14.5px "NanumSquareRound", sans-serif';
+        ctx.fillText(countNum === 1 ? '들숨! 준비' : '박자 맞추기', cx, cy + (compact ? 22 : 30));
         ctx.restore();
       };
 
@@ -938,11 +970,18 @@ export function ScoreCanvas({
         fg: string,
       ) => {
         ctx.save();
-        ctx.font = '700 11.5px "NanumSquareRound", sans-serif';
-        const badgeW = Math.max(114, Math.ceil(ctx.measureText(text).width) + 22);
+        ctx.font = compact
+          ? '700 10px "NanumSquareRound", sans-serif'
+          : '700 11.5px "NanumSquareRound", sans-serif';
+        const badgeW = Math.max(
+          compact ? 88 : 114,
+          Math.ceil(ctx.measureText(text).width) + (compact ? 16 : 22),
+        );
+        const badgeH = compact ? 20 : 24;
+        const badgeY = compact ? 4 : 7;
         const badgeX = headerRightCursor - badgeW;
-        if (badgeX > 120) {
-          drawRoundedRect(ctx, badgeX, 7, badgeW, 24, 12);
+        if (badgeX > (compact ? 70 : 120)) {
+          drawRoundedRect(ctx, badgeX, badgeY, badgeW, badgeH, badgeH / 2);
           ctx.fillStyle = bg;
           ctx.fill();
           ctx.strokeStyle = border;
@@ -952,7 +991,7 @@ export function ScoreCanvas({
           ctx.fillStyle = fg;
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillText(text, badgeX + badgeW / 2, 19.5);
+          ctx.fillText(text, badgeX + badgeW / 2, badgeY + badgeH / 2 + 0.3);
           headerRightCursor = badgeX - 6;
         }
         ctx.restore();
@@ -1067,13 +1106,17 @@ export function ScoreCanvas({
 
       // 9.5 고배속(1.5× 이상) 음질/기기 안내 배지 (상단 바 영역에 배치해 중청태 줄 가림 방지)
       if (p.speed >= 1.5) {
-        const noticeText = `고배속 ${p.speed}× · 음질 저하 가능`;
+        const noticeText = compact ? `고배속 ${p.speed}×` : `고배속 ${p.speed}× · 음질 저하 가능`;
         ctx.save();
-        ctx.font = '700 11px "NanumSquareRound", sans-serif';
-        const pillW = Math.ceil(ctx.measureText(noticeText).width) + 20;
+        ctx.font = compact
+          ? '700 10px "NanumSquareRound", sans-serif'
+          : '700 11px "NanumSquareRound", sans-serif';
+        const pillW = Math.ceil(ctx.measureText(noticeText).width) + (compact ? 14 : 20);
+        const pillH = compact ? 20 : 24;
+        const pillY = compact ? 4 : 7;
         const pillX = headerRightCursor - pillW;
-        if (pillX > 120) {
-          drawRoundedRect(ctx, pillX, 7, pillW, 24, 12);
+        if (pillX > (compact ? 70 : 120)) {
+          drawRoundedRect(ctx, pillX, pillY, pillW, pillH, pillH / 2);
           ctx.fillStyle = 'rgba(255, 246, 226, 0.96)';
           ctx.fill();
           ctx.strokeStyle = '#E7C67A';
@@ -1082,44 +1125,52 @@ export function ScoreCanvas({
           ctx.fillStyle = '#8C5B0A';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillText(noticeText, pillX + pillW / 2, 19.5);
+          ctx.fillText(noticeText, pillX + pillW / 2, pillY + pillH / 2 + 0.3);
         }
         ctx.restore();
       }
 
       // 10. 하단 범례(5음 모드) & 우측 하단 작은 주석
-      const noteY = p.showJanggu ? height - jangguStripH - 12 : height - 10;
+      const noteY = p.showJanggu
+        ? height - jangguStripH - (compact ? 4 : 12)
+        : height - (compact ? 4 : 10);
 
       if (p.rangeMode === 'basic5') {
-        const legendText = '주황색 = 높은음(청성·중청성 / 역취)';
+        const legendText = compact
+          ? '주황 = 높은음(역취)'
+          : '주황색 = 높은음(청성·중청성 / 역취)';
         ctx.save();
-        ctx.font = '700 11.5px "NanumSquareRound", sans-serif';
+        ctx.font = compact
+          ? '700 10px "NanumSquareRound", sans-serif'
+          : '700 11.5px "NanumSquareRound", sans-serif';
         const textW = ctx.measureText(legendText).width;
-        const chipW = textW + 26;
-        const chipH = 22;
-        const chipX = 10;
-        const chipY = noteY - chipH + 3;
-        drawRoundedRect(ctx, chipX, chipY, chipW, chipH, 11);
+        const chipW = textW + (compact ? 20 : 26);
+        const chipH = compact ? 18 : 22;
+        const chipX = compact ? 6 : 10;
+        const chipY = noteY - chipH + (compact ? 1 : 3);
+        drawRoundedRect(ctx, chipX, chipY, chipW, chipH, chipH / 2);
         ctx.fillStyle = 'rgba(253, 240, 228, 0.92)';
         ctx.fill();
         ctx.strokeStyle = '#E8833A';
-        ctx.lineWidth = 1.3;
+        ctx.lineWidth = 1.2;
         ctx.stroke();
 
         ctx.fillStyle = '#E8833A';
         ctx.beginPath();
-        ctx.arc(chipX + 11, chipY + chipH / 2, 4, 0, Math.PI * 2);
+        ctx.arc(chipX + (compact ? 9 : 11), chipY + chipH / 2, compact ? 3.2 : 4, 0, Math.PI * 2);
         ctx.fill();
 
         ctx.fillStyle = '#B45614';
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
-        ctx.fillText(legendText, chipX + 19, chipY + chipH / 2 + 0.5);
+        ctx.fillText(legendText, chipX + (compact ? 15 : 19), chipY + chipH / 2 + 0.5);
         ctx.restore();
       }
 
-      ctx.fillStyle = 'rgba(110, 99, 85, 0.82)';
-      drawTextWithWaterCanvas(ctx, p.attribution, width - 10, noteY - 6, 11, 'right', 700);
+      if (!compact) {
+        ctx.fillStyle = 'rgba(110, 99, 85, 0.82)';
+        drawTextWithWaterCanvas(ctx, p.attribution, width - 10, noteY - 6, 11, 'right', 700);
+      }
 
       ctx.restore();
       rafId = requestAnimationFrame(draw);

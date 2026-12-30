@@ -372,6 +372,10 @@ export function useDualAudioEngine({
     mrEl.preload = 'auto';
     fullEl.crossOrigin = 'anonymous';
     mrEl.crossOrigin = 'anonymous';
+    fullEl.setAttribute('playsinline', '');
+    fullEl.setAttribute('webkit-playsinline', '');
+    mrEl.setAttribute('playsinline', '');
+    mrEl.setAttribute('webkit-playsinline', '');
     applyPreservesPitch(fullEl);
     applyPreservesPitch(mrEl);
 

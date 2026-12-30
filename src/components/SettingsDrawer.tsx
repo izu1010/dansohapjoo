@@ -30,6 +30,7 @@ interface SettingsDrawerProps {
   isPlaying: boolean;
   onSelectLocalFile: (track: 'full' | 'mr', file: File) => void;
   onRestoreDefaultPath: (track: 'full' | 'mr') => void;
+  isCompactPhone?: boolean;
 }
 
 export function SettingsDrawer({
@@ -50,6 +51,7 @@ export function SettingsDrawer({
   isPlaying,
   onSelectLocalFile,
   onRestoreDefaultPath,
+  isCompactPhone = false,
 }: SettingsDrawerProps) {
   const fullInputRef = useRef<HTMLInputElement | null>(null);
   const mrInputRef = useRef<HTMLInputElement | null>(null);
@@ -134,7 +136,11 @@ export function SettingsDrawer({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <aside className="w-full max-w-[430px] h-full bg-[#FFFDF8] border-l-2 border-[#E3D7C3] flex flex-col shadow-2xl">
+      <aside
+        className={`w-full h-dvh-safe max-h-[100dvh] bg-[#FFFDF8] border-l-2 border-[#E3D7C3] flex flex-col shadow-2xl ${
+          isCompactPhone ? 'max-w-[380px] safe-area-pad' : 'max-w-[430px]'
+        }`}
+      >
         <input
           ref={fullInputRef}
           type="file"
@@ -159,10 +165,20 @@ export function SettingsDrawer({
         />
 
         {/* 헤더 */}
-        <div className="flex items-center justify-between px-5 py-4 border-b-2 border-[#EDE4D3] shrink-0">
-          <div>
-            <h2 className="font-display text-[22px] text-[#2E2A25]">선생님 설정</h2>
-            <p className="text-[12.5px] font-bold text-[#6E6355]">
+        <div
+          className={`flex items-center justify-between border-b-2 border-[#EDE4D3] shrink-0 ${
+            isCompactPhone ? 'px-4 py-2.5' : 'px-5 py-4'
+          }`}
+        >
+          <div className="min-w-0">
+            <h2
+              className={`font-display text-[#2E2A25] ${
+                isCompactPhone ? 'text-[18px]' : 'text-[22px]'
+              }`}
+            >
+              선생님 설정
+            </h2>
+            <p className="text-[11.5px] font-bold text-[#6E6355] truncate">
               현재 곡({song.title}) 싱크는 곡별로 자동 저장됩니다
             </p>
           </div>
@@ -170,14 +186,20 @@ export function SettingsDrawer({
             type="button"
             onClick={onClose}
             aria-label="닫기"
-            className="btn-3d-surface w-10 h-10 rounded-full bg-[#FFFDF8] border-2 border-[#E3D7C3] inline-flex items-center justify-center cursor-pointer"
+            className={`btn-3d-surface rounded-full bg-[#FFFDF8] border-2 border-[#E3D7C3] inline-flex items-center justify-center cursor-pointer shrink-0 ${
+              isCompactPhone ? 'w-8 h-8' : 'w-10 h-10'
+            }`}
           >
-            <CloseIcon className="w-5 h-5" />
+            <CloseIcon className={isCompactPhone ? 'w-4 h-4' : 'w-5 h-5'} />
           </button>
         </div>
 
         {/* 내용 */}
-        <div className="flex-1 overflow-y-auto hanji-scroll px-5 py-4 flex flex-col gap-4">
+        <div
+          className={`flex-1 overflow-y-auto hanji-scroll flex flex-col ${
+            isCompactPhone ? 'px-3.5 py-2.5 gap-3' : 'px-5 py-4 gap-4'
+          }`}
+        >
           {/* 음량 · 혼합 비율 */}
           <section className="rounded-2xl bg-[#FAF5EA] border border-[#E3D7C3] p-4 flex flex-col gap-3">
             <h3 className="font-display text-[16px] text-[#2E2A25]">소리 · 혼합 비율</h3>

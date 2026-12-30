@@ -6,6 +6,7 @@ import { ChevronLeftIcon, ChevronRightIcon, CloseIcon, HeadphonesIcon } from './
 interface HowToPlayModalProps {
   open: boolean;
   onClose: () => void;
+  isCompactPhone?: boolean;
 }
 
 const TABS = [
@@ -89,7 +90,11 @@ function EmbouchureDiagramSvg() {
   );
 }
 
-export function HowToPlayModal({ open, onClose }: HowToPlayModalProps) {
+export function HowToPlayModal({
+  open,
+  onClose,
+  isCompactPhone = false,
+}: HowToPlayModalProps) {
   const [tab, setTab] = useState(0);
   const [selectedPitch, setSelectedPitch] = useState(0);
 
@@ -99,34 +104,57 @@ export function HowToPlayModal({ open, onClose }: HowToPlayModalProps) {
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-[#2E2A25]/45 flex items-center justify-center p-4"
+      className={`fixed inset-0 z-50 bg-[#2E2A25]/45 flex items-center justify-center ${
+        isCompactPhone ? 'p-2 safe-area-overlay' : 'p-4'
+      }`}
       role="dialog"
       aria-modal="true"
       aria-labelledby="howto-title"
     >
-      <div className="card-hanji w-full max-w-[820px] max-h-[92vh] rounded-[26px] flex flex-col overflow-hidden">
+      <div
+        className={`card-hanji w-full max-w-[820px] max-h-[92dvh] flex flex-col overflow-hidden ${
+          isCompactPhone ? 'rounded-[20px]' : 'rounded-[26px]'
+        }`}
+      >
         {/* 모달 헤더 */}
-        <div className="flex items-center justify-between px-6 py-4 border-b-2 border-[#EDE4D3] shrink-0">
-          <div>
-            <h2 id="howto-title" className="font-display text-[24px] text-[#2E2A25] leading-tight">
+        <div
+          className={`flex items-center justify-between border-b-2 border-[#EDE4D3] shrink-0 ${
+            isCompactPhone ? 'px-4 py-2' : 'px-6 py-4'
+          }`}
+        >
+          <div className="min-w-0">
+            <h2
+              id="howto-title"
+              className={`font-display text-[#2E2A25] leading-tight ${
+                isCompactPhone ? 'text-[18px]' : 'text-[24px]'
+              }`}
+            >
               어떻게 부나요?
             </h2>
-            <p className="text-[13px] font-bold text-[#6E6355]">
-              초등학생 친구를 위한 단소 기초 연주 길잡이
-            </p>
+            {!isCompactPhone && (
+              <p className="text-[13px] font-bold text-[#6E6355]">
+                초등학생 친구를 위한 단소 기초 연주 길잡이
+              </p>
+            )}
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="닫기"
-            className="btn-3d-surface w-11 h-11 rounded-full bg-[#FFFDF8] border-2 border-[#E3D7C3] text-[#2E2A25] inline-flex items-center justify-center cursor-pointer"
+            className={`btn-3d-surface rounded-full bg-[#FFFDF8] border-2 border-[#E3D7C3] text-[#2E2A25] inline-flex items-center justify-center cursor-pointer shrink-0 ${
+              isCompactPhone ? 'w-8 h-8' : 'w-11 h-11'
+            }`}
           >
-            <CloseIcon className="w-5 h-5" />
+            <CloseIcon className={isCompactPhone ? 'w-4 h-4' : 'w-5 h-5'} />
           </button>
         </div>
 
         {/* 4개 탭 */}
-        <div className="grid grid-cols-4 gap-2 px-6 pt-4 shrink-0">
+        <div
+          className={`grid grid-cols-4 gap-1.5 shrink-0 ${
+            isCompactPhone ? 'px-4 pt-2' : 'gap-2 px-6 pt-4'
+          }`}
+        >
           {TABS.map((item) => {
             const active = tab === item.id;
             return (
@@ -134,7 +162,9 @@ export function HowToPlayModal({ open, onClose }: HowToPlayModalProps) {
                 key={item.id}
                 type="button"
                 onClick={() => setTab(item.id)}
-                className={`min-h-[44px] px-2 rounded-2xl font-bold text-[14px] border-2 transition-colors cursor-pointer whitespace-nowrap ${
+                className={`px-2 rounded-xl font-bold border-2 transition-colors cursor-pointer whitespace-nowrap ${
+                  isCompactPhone ? 'min-h-[32px] text-[11.5px]' : 'min-h-[44px] rounded-2xl text-[14px]'
+                } ${
                   active
                     ? 'bg-[#2F8F6B] border-[#1E664B] text-white'
                     : 'bg-[#F5EFE2] border-[#E3D7C3] text-[#5D5244] hover:bg-[#ECE3D1]'
@@ -147,7 +177,11 @@ export function HowToPlayModal({ open, onClose }: HowToPlayModalProps) {
         </div>
 
         {/* 탭 본문 */}
-        <div className="flex-1 overflow-y-auto hanji-scroll px-6 py-5 min-h-[300px]">
+        <div
+          className={`flex-1 overflow-y-auto hanji-scroll ${
+            isCompactPhone ? 'px-4 py-2.5 min-h-0' : 'px-6 py-5 min-h-[300px]'
+          }`}
+        >
           {tab === 0 && (
             <div className="grid grid-cols-12 gap-5 items-center">
               <div className="col-span-4 flex justify-center">
@@ -322,18 +356,24 @@ export function HowToPlayModal({ open, onClose }: HowToPlayModalProps) {
         </div>
 
         {/* 이전/다음 & 닫기 하단 바 */}
-        <div className="flex items-center justify-between px-6 py-4 border-t-2 border-[#EDE4D3] bg-[#FAF5EA] shrink-0">
+        <div
+          className={`flex items-center justify-between border-t-2 border-[#EDE4D3] bg-[#FAF5EA] shrink-0 ${
+            isCompactPhone ? 'px-4 py-2' : 'px-6 py-4'
+          }`}
+        >
           <button
             type="button"
             disabled={tab === 0}
             onClick={() => setTab((prev) => Math.max(0, prev - 1))}
-            className="btn-3d-surface min-h-[44px] px-4 rounded-full bg-[#FFFDF8] border-2 border-[#E3D7C3] text-[#2E2A25] inline-flex items-center gap-1 font-bold text-[14px] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+            className={`btn-3d-surface rounded-full bg-[#FFFDF8] border-2 border-[#E3D7C3] text-[#2E2A25] inline-flex items-center gap-1 font-bold disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed ${
+              isCompactPhone ? 'h-[34px] px-3 text-[12px]' : 'min-h-[44px] px-4 text-[14px]'
+            }`}
           >
             <ChevronLeftIcon className="w-4 h-4" />
             <span>이전</span>
           </button>
 
-          <span className="text-[13px] font-bold text-[#6E6355] tabular-nums">
+          <span className="text-[12px] font-bold text-[#6E6355] tabular-nums">
             {tab + 1} / {TABS.length}
           </span>
 
@@ -341,7 +381,9 @@ export function HowToPlayModal({ open, onClose }: HowToPlayModalProps) {
             <button
               type="button"
               onClick={() => setTab((prev) => Math.min(TABS.length - 1, prev + 1))}
-              className="btn-3d-bamboo min-h-[44px] px-5 rounded-full bg-[#2F8F6B] border-2 border-[#1E664B] text-white inline-flex items-center gap-1 font-bold text-[14px] cursor-pointer"
+              className={`btn-3d-bamboo rounded-full bg-[#2F8F6B] border-2 border-[#1E664B] text-white inline-flex items-center gap-1 font-bold cursor-pointer ${
+                isCompactPhone ? 'h-[34px] px-4 text-[12px]' : 'min-h-[44px] px-5 text-[14px]'
+              }`}
             >
               <span>다음</span>
               <ChevronRightIcon className="w-4 h-4" />
@@ -350,7 +392,9 @@ export function HowToPlayModal({ open, onClose }: HowToPlayModalProps) {
             <button
               type="button"
               onClick={onClose}
-              className="btn-3d-bamboo min-h-[44px] px-6 rounded-full bg-[#2F8F6B] border-2 border-[#1E664B] text-white font-bold text-[14px] cursor-pointer"
+              className={`btn-3d-bamboo rounded-full bg-[#2F8F6B] border-2 border-[#1E664B] text-white font-bold cursor-pointer ${
+                isCompactPhone ? 'h-[34px] px-4 text-[12px]' : 'min-h-[44px] px-6 text-[14px]'
+              }`}
             >
               알겠어요!
             </button>

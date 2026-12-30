@@ -2,7 +2,7 @@ interface DansoFingeringSvgProps {
   /** [제1공(뒤), 제2공(앞), 제3공(앞), 제4공(앞), 제5공(앞)] true = 막기, false = 열기 */
   holes: [boolean, boolean, boolean, boolean, boolean];
   isHigh?: boolean;
-  size?: 'compact' | 'normal' | 'large';
+  size?: 'mini' | 'compact' | 'normal' | 'large';
   showLabels?: boolean;
 }
 
@@ -22,8 +22,12 @@ export function DansoFingeringSvg({
   const closedFill = isHigh ? '#E8833A' : '#2F8F6B';
   const openFill = '#FFFDF8';
 
-  const dimensions =
-    size === 'compact'
+  const isMini = size === 'mini';
+  const effectiveShowLabels = isMini ? false : showLabels;
+
+  const dimensions = isMini
+    ? { w: 62, h: 118 }
+    : size === 'compact'
       ? { w: 168, h: 174 }
       : size === 'large'
         ? { w: 206, h: 224 }
@@ -61,7 +65,8 @@ export function DansoFingeringSvg({
     <svg
       width={dimensions.w}
       height={dimensions.h}
-      viewBox="0 0 186 210"
+      viewBox={isMini ? '18 8 92 198' : '0 0 186 210'}
+      className={isMini ? 'max-h-full w-auto' : undefined}
       fill="none"
       role="img"
       aria-label={`단소 운지 그림: 뒤1 왼손 엄지 ${holes[0] ? '막기' : '열기'}, 앞2 왼손 검지 ${holes[1] ? '막기' : '열기'}, 앞3 왼손 중지 ${holes[2] ? '막기' : '열기'}, 앞4 오른손 중지 ${holes[3] ? '막기' : '열기'}, 앞5 상시 개방 보조 지공`}
@@ -136,7 +141,7 @@ export function DansoFingeringSvg({
         />
         {backClosed && <circle cx="33.5" cy="49.5" r="2" fill="rgba(255,255,255,0.45)" />}
 
-        {showLabels && (
+        {effectiveShowLabels ? (
           <>
             <text
               x="36"
@@ -161,7 +166,19 @@ export function DansoFingeringSvg({
               왼엄지 · {backClosed ? '막기' : '열기'}
             </text>
           </>
-        )}
+        ) : isMini ? (
+          <text
+            x="36"
+            y="34"
+            textAnchor="middle"
+            fill="#6E5D46"
+            fontSize="9.5"
+            fontWeight="800"
+            fontFamily="NanumSquareRound, Gowun Dodum, sans-serif"
+          >
+            뒤1
+          </text>
+        ) : null}
       </g>
 
       {/* 앞2 ~ 앞5 지공 */}
@@ -197,7 +214,7 @@ export function DansoFingeringSvg({
               </>
             )}
 
-            {showLabels && (
+            {effectiveShowLabels && (
               <>
                 <text
                   x="60"

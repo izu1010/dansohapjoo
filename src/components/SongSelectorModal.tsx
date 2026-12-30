@@ -11,6 +11,7 @@ interface SongSelectorModalProps {
   open: boolean;
   songs: SongData[];
   currentSongId: string;
+  isCompactPhone?: boolean;
   onSelectSong: (song: SongData) => void;
   onClose: () => void;
 }
@@ -19,6 +20,7 @@ export function SongSelectorModal({
   open,
   songs,
   currentSongId,
+  isCompactPhone = false,
   onSelectSong,
   onClose,
 }: SongSelectorModalProps) {
@@ -46,7 +48,9 @@ export function SongSelectorModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-[#2E2A25]/45 flex items-center justify-center p-4"
+      className={`fixed inset-0 z-50 bg-[#2E2A25]/45 flex items-center justify-center ${
+        isCompactPhone ? 'p-2 safe-area-pad' : 'p-4'
+      }`}
       role="dialog"
       aria-modal="true"
       aria-labelledby="song-selector-title"
@@ -54,20 +58,37 @@ export function SongSelectorModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="card-hanji relative w-full max-w-[760px] max-h-[92vh] rounded-[28px] flex flex-col overflow-hidden">
+      <div
+        className={`card-hanji relative w-full max-w-[760px] max-h-[92dvh] flex flex-col overflow-hidden ${
+          isCompactPhone ? 'rounded-[20px]' : 'rounded-[28px]'
+        }`}
+      >
         {/* 헤더 */}
-        <div className="flex items-center justify-between px-6 py-4 border-b-2 border-[#EDE4D3] shrink-0">
-          <div className="flex items-center gap-3">
-            <span className="w-11 h-11 rounded-2xl bg-[#E4F3EC] border-2 border-[#2F8F6B] text-[#1E664B] inline-flex items-center justify-center shrink-0">
-              <MusicNoteIcon className="w-5 h-5" />
-            </span>
+        <div
+          className={`flex items-center justify-between border-b-2 border-[#EDE4D3] shrink-0 ${
+            isCompactPhone ? 'px-3.5 py-2' : 'px-6 py-4'
+          }`}
+        >
+          <div className="flex items-center gap-2.5">
+            {!isCompactPhone && (
+              <span className="w-11 h-11 rounded-2xl bg-[#E4F3EC] border-2 border-[#2F8F6B] text-[#1E664B] inline-flex items-center justify-center shrink-0">
+                <MusicNoteIcon className="w-5 h-5" />
+              </span>
+            )}
             <div>
-              <h2 id="song-selector-title" className="font-display text-[24px] text-[#2E2A25] leading-tight">
+              <h2
+                id="song-selector-title"
+                className={`font-display text-[#2E2A25] leading-tight ${
+                  isCompactPhone ? 'text-[17px]' : 'text-[24px]'
+                }`}
+              >
                 연주할 곡 고르기
               </h2>
-              <p className="text-[13px] font-bold text-[#6E6355]">
-                노래 카드를 눌러 합주곡을 바꿀 수 있어요 (총 {songs.length}곡)
-              </p>
+              {!isCompactPhone && (
+                <p className="text-[13px] font-bold text-[#6E6355]">
+                  노래 카드를 눌러 합주곡을 바꿀 수 있어요 (총 {songs.length}곡)
+                </p>
+              )}
             </div>
           </div>
 
@@ -75,14 +96,20 @@ export function SongSelectorModal({
             type="button"
             onClick={onClose}
             aria-label="닫기"
-            className="btn-3d-surface w-11 h-11 rounded-full bg-[#FFFDF8] border-2 border-[#E3D7C3] text-[#2E2A25] inline-flex items-center justify-center cursor-pointer"
+            className={`btn-3d-surface rounded-full bg-[#FFFDF8] border-2 border-[#E3D7C3] text-[#2E2A25] inline-flex items-center justify-center cursor-pointer shrink-0 ${
+              isCompactPhone ? 'w-8 h-8' : 'w-11 h-11'
+            }`}
           >
-            <CloseIcon className="w-5 h-5" />
+            <CloseIcon className={isCompactPhone ? 'w-4 h-4' : 'w-5 h-5'} />
           </button>
         </div>
 
-        {/* 곡 카드 격자 (태블릿 가로 화면 최적화 · 5곡 이상 스크롤 지원) */}
-        <div className="p-5 grid grid-cols-2 gap-3.5 overflow-y-auto hanji-scroll">
+        {/* 곡 카드 격자 (태블릿 가로 화면 최적화 · 스마트폰 컴팩트 2열 스크롤) */}
+        <div
+          className={`grid grid-cols-2 overflow-y-auto hanji-scroll ${
+            isCompactPhone ? 'p-2.5 gap-2' : 'p-5 gap-3.5'
+          }`}
+        >
           {songs.map((song) => {
             const isSelected = song.id === currentSongId;
             const isComingSoon = song.status === 'coming_soon';
@@ -101,7 +128,11 @@ export function SongSelectorModal({
                   }
                   onSelectSong(song);
                 }}
-                className={`relative text-left rounded-[22px] p-4 border-2 transition-all flex flex-col justify-between gap-2.5 min-h-[152px] cursor-pointer ${
+                className={`relative text-left border-2 transition-all flex flex-col justify-between cursor-pointer ${
+                  isCompactPhone
+                    ? 'rounded-[16px] p-2.5 gap-1.5 min-h-[96px]'
+                    : 'rounded-[22px] p-4 gap-2.5 min-h-[152px]'
+                } ${
                   isSelected
                     ? 'bg-[#F0FAF5] border-[#2F8F6B] shadow-[0_5px_0_#A6D3C1]'
                     : isComingSoon
@@ -158,35 +189,47 @@ export function SongSelectorModal({
                 {/* 중단: 제목 + 부제 + 핵심 이유 태그 */}
                 <div>
                   <h3
-                    className={`font-display text-[22px] leading-snug ${
-                      isComingSoon ? 'text-[#6E6355]' : 'text-[#2E2A25]'
-                    }`}
+                    className={`font-display leading-snug ${
+                      isCompactPhone ? 'text-[16px]' : 'text-[22px]'
+                    } ${isComingSoon ? 'text-[#6E6355]' : 'text-[#2E2A25]'}`}
                   >
                     {song.title}
                   </h3>
-                  <p className="text-[12.5px] font-bold text-[#6E6355] mt-0.5">{song.subtitle}</p>
-                  <div className="flex items-center gap-1.5 flex-wrap mt-2">
+                  {!isCompactPhone && (
+                    <p className="text-[12.5px] font-bold text-[#6E6355] mt-0.5">{song.subtitle}</p>
+                  )}
+                  <div className={`flex items-center gap-1 flex-wrap ${isCompactPhone ? 'mt-1' : 'mt-2'}`}>
                     {diff.reasons.map((tag) => (
                       <span
                         key={tag}
-                        className="px-2 py-0.5 rounded-md bg-[#F4EDE0] border border-[#E2D6C0] text-[11px] font-bold text-[#5D5244] whitespace-nowrap"
+                        className={`rounded-md bg-[#F4EDE0] border border-[#E2D6C0] font-bold text-[#5D5244] whitespace-nowrap ${
+                          isCompactPhone ? 'px-1.5 py-0 text-[9.5px]' : 'px-2 py-0.5 text-[11px]'
+                        }`}
                       >
                         {tag}
                       </span>
                     ))}
-                    <span className="px-2 py-0.5 rounded-md bg-[#FFFDF8] border border-[#DCD0BA] text-[11px] font-mono font-bold text-[#5D5244] whitespace-nowrap">
+                    <span
+                      className={`rounded-md bg-[#FFFDF8] border border-[#DCD0BA] font-mono font-bold text-[#5D5244] whitespace-nowrap ${
+                        isCompactPhone ? 'px-1.5 py-0 text-[9.5px]' : 'px-2 py-0.5 text-[11px]'
+                      }`}
+                    >
                       추천 {formatRecommendedSpeed(diff.recommendedSpeed)}
                     </span>
                   </div>
                 </div>
 
                 {/* 하단: 장단 정보 */}
-                <div className="flex items-center justify-between pt-2 border-t border-[#E6DAC6] text-[12px] font-bold text-[#6E6355]">
+                <div
+                  className={`flex items-center justify-between border-t border-[#E6DAC6] font-bold text-[#6E6355] ${
+                    isCompactPhone ? 'pt-1 text-[10px]' : 'pt-2 text-[12px]'
+                  }`}
+                >
                   <span>{song.jangdanName}</span>
                   <span>
                     {song.sync.totalJangdans}
-                    {getMeasureUnit(song.jangdanName, song.sync)} · 기본 {song.defaultViewMode}음
-                    화면
+                    {getMeasureUnit(song.jangdanName, song.sync)}
+                    {isCompactPhone ? ' · 5음' : ` · 기본 ${song.defaultViewMode}음 화면`}
                   </span>
                 </div>
               </button>
