@@ -1,7 +1,11 @@
-import { useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { SongData } from '../data/songs';
 import {
-  AlertIcon,
+  analyzeSongDifficulty,
+  formatRecommendedSpeed,
+  getDifficultyTone,
+} from '../utils/difficulty';
+import {
   BambooLeafDecorLeft,
   BambooLeafDecorRight,
   ChevronDownIcon,
@@ -10,20 +14,15 @@ import {
   PersonIcon,
   PlayIcon,
   SettingsIcon,
-  UploadIcon,
 } from './Icons';
 
 interface HomeViewProps {
   currentSong: SongData;
-  isMissingAudio: boolean;
-  hasFullAudio: boolean;
-  hasMrAudio: boolean;
   onStartEnsemble: () => void;
   onStartSolo: () => void;
   onOpenSongSelector: () => void;
   onOpenHowTo: () => void;
   onOpenSettings: () => void;
-  onSelectLocalFile: (track: 'full' | 'mr', file: File) => void;
 }
 
 const HERO_IMG_SRC = '/src/assets/images/hanok_danso_classroom_1798463736135.jpg';
@@ -81,74 +80,23 @@ function PastelFallbackIllustration() {
 
 export function HomeView({
   currentSong,
-  isMissingAudio,
-  hasFullAudio,
-  hasMrAudio,
   onStartEnsemble,
   onStartSolo,
   onOpenSongSelector,
   onOpenHowTo,
   onOpenSettings,
-  onSelectLocalFile,
 }: HomeViewProps) {
   const [imgFailed, setImgFailed] = useState(false);
-  const fullInputRef = useRef<HTMLInputElement | null>(null);
-  const mrInputRef = useRef<HTMLInputElement | null>(null);
+  const difficulty = useMemo(() => analyzeSongDifficulty(currentSong), [currentSong]);
+  const diffTone = getDifficultyTone(difficulty.level);
 
   return (
     <div className="relative h-screen w-screen overflow-hidden flex flex-col justify-between px-7 py-5 lg:px-10 lg:py-6 max-w-[1440px] mx-auto">
-      {/* 숨겨진 로컬 MP3 파일 선택 input */}
-      <input
-        ref={fullInputRef}
-        type="file"
-        accept="audio/mpeg,audio/mp3,audio/*"
-        className="hidden"
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          if (file) onSelectLocalFile('full', file);
-          e.target.value = '';
-        }}
-      />
-      <input
-        ref={mrInputRef}
-        type="file"
-        accept="audio/mpeg,audio/mp3,audio/*"
-        className="hidden"
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          if (file) onSelectLocalFile('mr', file);
-          e.target.value = '';
-        }}
-      />
-
-      {/* 상단: 원본 MP3 미연결 시에만 작게 안내 배지 표시 */}
+      {/* 상단 안내 */}
       <div className="flex items-center justify-between min-h-[38px] shrink-0">
-        {isMissingAudio ? (
-          <div className="flex flex-wrap items-center gap-2 rounded-full bg-[#FFF6E2] border-2 border-[#E7C67A] px-3.5 py-1.5 text-[12.5px] font-bold text-[#6B4A10]">
-            <AlertIcon className="w-4 h-4 text-[#C98515] shrink-0" />
-            <span>원본 MP3 연결 필요 (교사용 설정 또는 파일 선택)</span>
-            <button
-              type="button"
-              onClick={() => fullInputRef.current?.click()}
-              className="inline-flex items-center gap-1 rounded-full bg-[#FFFDF8] border border-[#D9B664] px-2.5 py-0.5 text-[12px] text-[#2E2A25] hover:bg-[#FDF0D4] cursor-pointer whitespace-nowrap"
-            >
-              <UploadIcon className="w-3.5 h-3.5 text-[#2F8F6B]" />
-              <span>{hasFullAudio ? '단소 재선택' : '단소 MP3'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => mrInputRef.current?.click()}
-              className="inline-flex items-center gap-1 rounded-full bg-[#FFFDF8] border border-[#D9B664] px-2.5 py-0.5 text-[12px] text-[#2E2A25] hover:bg-[#FDF0D4] cursor-pointer whitespace-nowrap"
-            >
-              <UploadIcon className="w-3.5 h-3.5 text-[#E8833A]" />
-              <span>{hasMrAudio ? '반주 재선택' : '반주 MP3'}</span>
-            </button>
-          </div>
-        ) : (
-          <div className="text-[13.5px] font-bold text-[#6E6355]">
-            초등 국악 합주 교실 · 국립국악원 정간보 기준
-          </div>
-        )}
+        <div className="text-[13.5px] font-bold text-[#6E6355]">
+          초등 국악 합주 교실 · 국립국악원 정간보 기준
+        </div>
 
         <div className="text-[13.5px] font-bold text-[#6E6355] whitespace-nowrap">
           이번 곡 · {currentSong.title} ({currentSong.jangdanName})
@@ -187,6 +135,26 @@ export function HomeView({
                 곡 바꾸기
               </span>
             </button>
+
+            {/* 선택 곡 난이도 · 이유 태그 · 추천 배속 요약 */}
+            <div className="mt-2 flex items-center justify-center gap-1.5 flex-wrap">
+              <span
+                className={`px-2.5 py-0.5 rounded-full border text-[12px] font-bold whitespace-nowrap ${diffTone.badgeClass}`}
+              >
+                {difficulty.starsText} {difficulty.label}
+              </span>
+              {difficulty.reasons.map((tag) => (
+                <span
+                  key={tag}
+                  className="px-2 py-0.5 rounded-full bg-[#F5EFE2] border border-[#DFD2BC] text-[11.5px] font-bold text-[#5D5244] whitespace-nowrap"
+                >
+                  {tag}
+                </span>
+              ))}
+              <span className="px-2 py-0.5 rounded-full bg-[#FFFDF8] border border-[#DCD0BA] text-[11.5px] font-mono font-bold text-[#5D5244] whitespace-nowrap">
+                추천 {formatRecommendedSpeed(difficulty.recommendedSpeed)}
+              </span>
+            </div>
           </div>
 
           {/* 3D 버튼 그룹 */}

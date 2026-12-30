@@ -166,8 +166,9 @@ export function HowToPlayModal({ open, onClose }: HowToPlayModalProps) {
                     왼손이 위, 오른손이 아래
                   </span>
                   보통 <strong>왼손 엄지</strong>로 뒷구멍 제1공, <strong>왼손 검지·중지</strong>로
-                  앞구멍 제2공·제3공을 막고, <strong>오른손 중지</strong>로 제4공을 막습니다.
-                  (나머지 손가락은 단소를 가볍게 받치며, 기본 5음에서 제5공은 열어 둡니다.)
+                  앞구멍 제2공·제3공을 막고, <strong>오른손 중지</strong>(교재·지도서에 따라 오른손
+                  검지 가능)로 제4공을 막습니다. (나머지 손가락은 단소를 가볍게 받치며, 제5공은
+                  상시 개방 보조 지공입니다.)
                 </div>
                 <div className="rounded-2xl bg-[#E4F3EC] border border-[#A5D4C1] px-4 py-2.5 text-[14px] font-bold text-[#1A5C43]">
                   손가락 끝이 아니라 지문이 있는 살이 넓은 부분으로 구멍을 빈틈없이 막아야 맑은 소리가 납니다.
@@ -259,9 +260,9 @@ export function HowToPlayModal({ open, onClose }: HowToPlayModalProps) {
 
                 <div className="rounded-2xl bg-[#FDF0E4] border border-[#EBB98F] px-4 py-2.5 text-[13.5px] text-[#6E360F] leading-relaxed">
                   <strong>평취(기본음) vs 역취(높은음):</strong> 구멍 배치는 대체로 같으며, 높은음
-                  (청중~청태)은 바람을 더 빠르고 단단하게 모아 붑니다.
+                  (청중~중청태)은 입술 구멍을 좁혀 가늘고 빠른 숨(복식 지지)으로 붑니다.
                   <span className="block text-[12px] text-[#8E5327] mt-0.5">
-                    ※ 일부 단소·교재에서는 청황·청태에 별도 운지를 쓰기도 합니다.
+                    ※ 악기 제조사·기온에 따라 중청황·중청태는 보조(변형) 운지가 필요할 수 있어요.
                   </span>
                 </div>
               </div>

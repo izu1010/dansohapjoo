@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { formatTime } from '../data/arirang';
+import { formatTime, type ScoreDifficulty } from '../data/arirang';
+import type { SongSyncConfig, SongTimedNote } from '../data/songs';
 import type { RecordedTake } from '../hooks/useRecorder';
+import { analyzeTakeSyncScore, type SyncScoreReport } from '../utils/syncScoring';
+import { ComparisonTrackView } from './ComparisonTrackView';
 import {
   CloseIcon,
   DownloadIcon,
@@ -15,24 +18,42 @@ interface ReplayModalProps {
   open: boolean;
   onClose: () => void;
   songTitle: string;
+  jangdanName: string;
+  sync: SongSyncConfig;
+  notes: SongTimedNote[];
   takes: RecordedTake[];
   selectedTakeId: string | null;
   onSelectTake: (id: string) => void;
   mrUrl: string;
   isMrReady: boolean;
+  showSyncScore: boolean;
+  scoreDifficulty: ScoreDifficulty;
+  showRegisterBadge: boolean;
   onRecordAgain: () => void;
   onDeleteTake: (id: string) => void;
 }
+
+const SELF_CHECK_ITEMS = [
+  '김 새는 소리(바람 소리) 없이 맑게 났나요?',
+  '긴 음 끝에서 소리가 흔들리거나 처지지 않았나요?',
+  '같은 음이 이어질 때 혀로 끊지 않고 호흡/손가락으로 구분했나요?',
+] as const;
 
 export function ReplayModal({
   open,
   onClose,
   songTitle,
+  jangdanName,
+  sync,
+  notes,
   takes,
   selectedTakeId,
   onSelectTake,
   mrUrl,
   isMrReady,
+  showSyncScore,
+  scoreDifficulty,
+  showRegisterBadge,
   onRecordAgain,
   onDeleteTake,
 }: ReplayModalProps) {
@@ -42,10 +63,15 @@ export function ReplayModal({
   const [mrVolume, setMrVolume] = useState(0.55);
   const [isPlaying, setIsPlaying] = useState(false);
   const [playTime, setPlayTime] = useState(0);
+  const [scoreReport, setScoreReport] = useState<SyncScoreReport | null>(null);
+  const [isScoring, setIsScoring] = useState(false);
+  const [selfChecksByTake, setSelfChecksByTake] = useState<Record<string, [boolean, boolean, boolean]>>({});
+  const [checklistOpen, setChecklistOpen] = useState(true);
 
   const recAudioRef = useRef<HTMLAudioElement | null>(null);
   const mrAudioRef = useRef<HTMLAudioElement | null>(null);
   const rafRef = useRef<number | null>(null);
+  const reportCacheRef = useRef<Map<string, SyncScoreReport>>(new Map());
 
   const activeTake =
     takes.find((t) => t.id === selectedTakeId) || takes[0] || null;
@@ -86,9 +112,72 @@ export function ReplayModal({
     return () => stopPlayback();
   }, [stopPlayback]);
 
+  // 녹음 종료 후 사후 오디오 버퍼 분석 + 반주 싱크 미세조정(syncOffset) 변경 시 즉시 재계산
+  const firstNoteStart = notes[0]?.tStart ?? 0;
+  const lastNoteEnd = notes[notes.length - 1]?.tEnd ?? 0;
+  useEffect(() => {
+    if (!open || !activeTake || !showSyncScore) {
+      setScoreReport(null);
+      setIsScoring(false);
+      return;
+    }
+
+    const offsetKey = syncOffset.toFixed(2);
+    const cacheKey = `${activeTake.id}|${scoreDifficulty}|${showRegisterBadge ? 1 : 0}|${offsetKey}|${notes.length}|${firstNoteStart.toFixed(3)}|${lastNoteEnd.toFixed(3)}`;
+    const cached = reportCacheRef.current.get(cacheKey);
+    if (cached) {
+      setScoreReport(cached);
+      setIsScoring(false);
+      return;
+    }
+
+    let cancelled = false;
+    setIsScoring((prev) => (scoreReport ? prev : true));
+
+    void analyzeTakeSyncScore(activeTake, notes, {
+      difficulty: scoreDifficulty,
+      enableRegisterCheck: showRegisterBadge,
+      syncOffsetSec: syncOffset,
+    }).then((result) => {
+      if (cancelled) return;
+      reportCacheRef.current.set(cacheKey, result);
+      setScoreReport(result);
+      setIsScoring(false);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    open,
+    activeTake,
+    notes,
+    firstNoteStart,
+    lastNoteEnd,
+    showSyncScore,
+    scoreDifficulty,
+    showRegisterBadge,
+    syncOffset,
+  ]);
+
   if (!open || !activeTake) return null;
 
   const maxDur = Math.max(0.5, activeTake.durationSec);
+  const activeLoop =
+    activeTake.loopRange && activeTake.loopRange.endSec - activeTake.loopRange.startSec >= 0.35
+      ? activeTake.loopRange
+      : null;
+
+  const computeMrTime = (recSec: number) => {
+    const rate = activeTake.speed || 1;
+    const elapsedSong = (recSec + syncOffset) * rate;
+    if (activeLoop) {
+      const span = activeLoop.endSec - activeLoop.startSec;
+      const wrapped = ((elapsedSong % span) + span) % span;
+      return activeLoop.startSec + wrapped;
+    }
+    return Math.max(0, activeTake.startSongTime + elapsedSong);
+  };
 
   const startPlayback = async (atSec = playTime) => {
     const recEl = recAudioRef.current;
@@ -108,11 +197,7 @@ export function ReplayModal({
       if ('preservesPitch' in anyMr) anyMr.preservesPitch = true;
       if ('webkitPreservesPitch' in anyMr) anyMr.webkitPreservesPitch = true;
       mrEl.volume = mixMode === 'withMr' ? mrVolume : 0;
-      const targetMr = Math.max(
-        0,
-        activeTake.startSongTime + (startPos + syncOffset) * (activeTake.speed || 1),
-      );
-      mrEl.currentTime = targetMr;
+      mrEl.currentTime = computeMrTime(startPos);
     }
 
     await recEl.play().catch(() => {});
@@ -125,6 +210,16 @@ export function ReplayModal({
       if (!recAudioRef.current) return;
       const t = recAudioRef.current.currentTime;
       setPlayTime(t);
+
+      // A-B 반복 녹음본 재생 시 반주(MR)도 해당 A~B 구간 기준으로 자동 순환 동기화
+      if (activeLoop && mrAudioRef.current && isMrReady && mixMode === 'withMr') {
+        const expectedMr = computeMrTime(t);
+        const curMr = mrAudioRef.current.currentTime;
+        if (curMr >= activeLoop.endSec - 0.03 || Math.abs(curMr - expectedMr) > 0.14) {
+          mrAudioRef.current.currentTime = expectedMr;
+        }
+      }
+
       if (recAudioRef.current.ended) {
         stopPlayback();
         setPlayTime(0);
@@ -140,10 +235,7 @@ export function ReplayModal({
     setPlayTime(nextSec);
     if (recAudioRef.current) recAudioRef.current.currentTime = nextSec;
     if (mrAudioRef.current && isMrReady) {
-      mrAudioRef.current.currentTime = Math.max(
-        0,
-        activeTake.startSongTime + (nextSec + syncOffset) * (activeTake.speed || 1),
-      );
+      mrAudioRef.current.currentTime = computeMrTime(nextSec);
     }
   };
 
@@ -164,7 +256,7 @@ export function ReplayModal({
       <audio ref={recAudioRef} src={activeTake.url} preload="auto" />
       <audio ref={mrAudioRef} src={mrUrl} preload="auto" />
 
-      <div className="card-hanji w-full max-w-[660px] max-h-[92vh] rounded-[26px] flex flex-col overflow-hidden">
+      <div className="card-hanji w-full max-w-[780px] max-h-[92vh] rounded-[26px] flex flex-col overflow-hidden">
         {/* 헤더 */}
         <div className="flex items-center justify-between px-6 py-4 border-b-2 border-[#EDE4D3] shrink-0">
           <div>
@@ -189,6 +281,201 @@ export function ReplayModal({
         </div>
 
         <div className="flex-1 overflow-y-auto hanji-scroll px-6 py-4 flex flex-col gap-4">
+          {/* 리듬·길이 일치도 리포트 카드 (사후 오디오 버퍼 분석) */}
+          {showSyncScore && (
+            <section
+              aria-label="리듬·길이 일치도 리포트"
+              className="rounded-2xl bg-[#FFFDF8] border-2 border-[#E3D7C3] p-4 flex flex-col gap-3"
+            >
+              {isScoring && !scoreReport ? (
+                <div className="flex items-center justify-between gap-2 py-1 text-[13px] font-bold text-[#6E6355]">
+                  <span>녹음 오디오를 분석해 리듬·길이 일치도를 계산하고 있어요...</span>
+                  <span className="text-[12px] text-[#2F8F6B] animate-pulse">분석 중</span>
+                </div>
+              ) : scoreReport && scoreReport.status !== 'ok' ? (
+                <div className="rounded-xl bg-[#F7F1E3] border border-[#E2D4B7] px-3.5 py-3 flex flex-col gap-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[14px] font-extrabold text-[#2E2A25]">
+                      {scoreReport.noticeTitle}
+                    </span>
+                    {scoreReport.isLoopTake && (
+                      <span className="px-2 py-0.5 rounded-full bg-[#FDF4DC] border border-[#E7C67A] text-[11px] font-bold text-[#8C5B0A] whitespace-nowrap">
+                        반복 구간 연습
+                      </span>
+                    )}
+                  </div>
+                  {scoreReport.noticeDetail && (
+                    <p className="text-[12.5px] font-semibold text-[#6E6355] leading-relaxed">
+                      {scoreReport.noticeDetail}
+                    </p>
+                  )}
+                </div>
+              ) : scoreReport && scoreReport.status === 'ok' ? (
+                <>
+                  {/* 상단 리듬·길이 일치도 + 별점 + 등급 + 컨텍스트 배지 */}
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      <div className="px-3.5 py-2 rounded-2xl bg-[#FAF5EA] border border-[#E3D7C3] flex flex-col items-center">
+                        <span className="text-[10.5px] font-extrabold text-[#6E6355] leading-none mb-1">
+                          리듬·길이 일치도
+                        </span>
+                        <div className="flex items-baseline gap-0.5">
+                          <span className="font-display text-[30px] leading-none font-extrabold tabular-nums text-[#1E664B]">
+                            {scoreReport.totalScore}
+                          </span>
+                          <span className="text-[13.5px] font-extrabold text-[#6E6355]">점</span>
+                        </div>
+                      </div>
+                      <div className="flex flex-col gap-0.5">
+                        <div className="flex items-center gap-1" aria-label={`별점 ${scoreReport.stars}개`}>
+                          {[1, 2, 3].map((n) => (
+                            <span
+                              key={n}
+                              className={`text-[18px] leading-none ${
+                                n <= scoreReport.stars ? 'text-[#E09B1F]' : 'text-[#DED4C2]'
+                              }`}
+                            >
+                              ★
+                            </span>
+                          ))}
+                          <span className="ml-1 font-display text-[17px] text-[#2E2A25]">
+                            {scoreReport.gradeLabel}
+                          </span>
+                        </div>
+                        <span className="text-[11.5px] font-bold text-[#6E6355]">
+                          ※ 운지·음정(Hz) 미반영 · 리듬·음 길이 연습용 지표
+                        </span>
+                        <span className="text-[11.5px] font-semibold text-[#7A6F5E]">
+                          감지 음표 {scoreReport.detectedNoteCount} / {scoreReport.targetNoteCount}개 ·{' '}
+                          {scoreReport.difficulty === 'lenient' ? '관대' : '보통'} (±{scoreReport.toleranceMs}ms)
+                          {syncOffset !== 0 && (
+                            <span className="ml-1.5 text-[#B45614] font-bold">
+                              · 싱크 {syncOffset > 0 ? `+${syncOffset.toFixed(2)}` : syncOffset.toFixed(2)}s 반영
+                            </span>
+                          )}
+                        </span>
+                      </div>
+                    </div>
+
+                    {scoreReport.isLoopTake && (
+                      <span className="px-2.5 py-1 rounded-full bg-[#FDF4DC] border border-[#E7C67A] text-[11.5px] font-extrabold text-[#8C5B0A] whitespace-nowrap shrink-0">
+                        반복 구간 연습 점수
+                      </span>
+                    )}
+                  </div>
+
+                  {/* 3요소 가로 막대 그래프 (박자 일치 45 / 음 길이 유지 35 / 노트 참여도 20) */}
+                  <div className="grid grid-cols-3 gap-2.5">
+                    {[
+                      {
+                        label: '박자 일치',
+                        value: scoreReport.rhythmScore,
+                        max: 45,
+                        barCls: 'bg-[#2F8F6B]',
+                        textCls: 'text-[#1E664B]',
+                      },
+                      {
+                        label: '음 길이 유지',
+                        value: scoreReport.sustainScore,
+                        max: 35,
+                        barCls: 'bg-[#E8833A]',
+                        textCls: 'text-[#B45614]',
+                      },
+                      {
+                        label: '노트 참여도',
+                        value: scoreReport.participationScore,
+                        max: 20,
+                        barCls: 'bg-[#D99B26]',
+                        textCls: 'text-[#8C5B0A]',
+                      },
+                    ].map((item) => {
+                      const pct = Math.min(100, Math.round((item.value / item.max) * 100));
+                      return (
+                        <div
+                          key={item.label}
+                          className="rounded-xl bg-[#FAF5EA] border border-[#EAE0CE] px-3 py-2 flex flex-col gap-1.5"
+                        >
+                          <div className="flex items-center justify-between text-[12px] font-bold">
+                            <span className="text-[#5D5244]">{item.label}</span>
+                            <span className={`font-mono tabular-nums ${item.textCls}`}>
+                              {item.value}/{item.max}
+                            </span>
+                          </div>
+                          <div className="h-2 rounded-full bg-[#E8DFCE] overflow-hidden">
+                            <div
+                              className={`h-full rounded-full ${item.barCls} transition-all duration-300`}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* 학생 친화적 한 줄 피드백 */}
+                  <div className="rounded-xl bg-[#F4FBF7] border border-[#CBE7D8] px-3.5 py-2 text-[13px] font-bold text-[#1E5942]">
+                    {scoreReport.feedback}
+                  </div>
+
+                  {/* 선택: 집 연습용 음역·음정 참고 배지 (감점 X, 참고 전용) */}
+                  {showRegisterBadge && scoreReport.registerBadge && (
+                    <div className="rounded-xl bg-[#FAF5EA] border border-[#E3D7C3] px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold text-[#6E6355]">음역 참고</span>
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full font-extrabold border ${
+                            scoreReport.registerBadge.tone === 'good'
+                              ? 'bg-[#E9F6EF] border-[#9FD3BA] text-[#1E664B]'
+                              : scoreReport.registerBadge.tone === 'check'
+                                ? 'bg-[#FDF1E6] border-[#F0BC91] text-[#B45614]'
+                                : 'bg-[#F3ECE0] border-[#D9CCB4] text-[#6E6355]'
+                          }`}
+                        >
+                          {scoreReport.registerBadge.label}
+                        </span>
+                      </div>
+                      <span className="text-[11.5px] font-semibold text-[#6E6355]">
+                        {scoreReport.registerBadge.detail}
+                      </span>
+                    </div>
+                  )}
+                </>
+              ) : null}
+            </section>
+          )}
+
+          {/* 원래 노트 vs 내 녹음 비교 뷰 (점수 리포트 카드 아래, 재생 슬라이더 위) */}
+          {showSyncScore && scoreReport?.status === 'ok' && scoreReport.noteResults.length > 0 && (
+            <ComparisonTrackView
+              noteResults={scoreReport.noteResults}
+              durationSec={Math.max(maxDur, scoreReport.analyzedDurationSec)}
+              playTime={playTime}
+              isPlaying={isPlaying}
+              sync={sync}
+              jangdanName={jangdanName}
+              rangeMode={activeTake.rangeMode ?? 'all10'}
+              showRegisterBadge={showRegisterBadge}
+              takeStartSongTime={activeTake.startSongTime}
+              takeSpeed={activeTake.speed}
+              syncOffset={syncOffset}
+              loopRange={activeLoop}
+              onScrub={handleScrub}
+              onJumpToNote={(sec) => {
+                handleScrub(sec);
+                void startPlayback(sec);
+              }}
+            />
+          )}
+
+          {activeLoop && (
+            <div className="rounded-xl bg-[#FDF4DC] border border-[#E7C67A] px-3.5 py-2 flex items-center justify-between gap-2 text-[12.5px] font-bold text-[#8C5B0A]">
+              <span>A-B 반복 구간 녹음 · 반주 함께 듣기 시 해당 구간 기준으로 재생됩니다</span>
+              <span className="font-mono tabular-nums whitespace-nowrap">
+                {formatTime(activeLoop.startSec)} ~ {formatTime(activeLoop.endSec)}
+              </span>
+            </div>
+          )}
+
           {/* 테이크 선택 */}
           {takes.length > 1 && (
             <div className="flex items-center gap-2 overflow-x-auto pb-1">
@@ -205,7 +492,7 @@ export function ReplayModal({
                         : 'bg-[#FAF5EA] border-[#E3D7C3] text-[#5D5244]'
                     }`}
                   >
-                    녹음 {takes.length - idx} ({t.createdAt})
+                    녹음 {takes.length - idx} ({t.createdAt}){t.loopRange ? ' · A-B' : ''}
                   </button>
                 );
               })}
@@ -238,6 +525,59 @@ export function ReplayModal({
               원본 반주와 함께 듣기 {!isMrReady ? '(MR 미연결)' : ''}
             </button>
           </div>
+
+          {/* 자가 청취 음색·주법 체크리스트 3문항 (총점 미반영) */}
+          {(() => {
+            const curChecks = selfChecksByTake[activeTake.id] ?? [false, false, false];
+            const checkedCount = curChecks.filter(Boolean).length;
+            const toggleIdx = (idx: number) => {
+              setSelfChecksByTake((prev) => {
+                const base = prev[activeTake.id] ?? [false, false, false];
+                const next: [boolean, boolean, boolean] = [base[0], base[1], base[2]];
+                next[idx] = !next[idx];
+                return { ...prev, [activeTake.id]: next };
+              });
+            };
+            return (
+              <div className="rounded-2xl bg-[#FAF5EA] border border-[#E3D7C3] px-3.5 py-2.5 flex flex-col gap-2">
+                <button
+                  type="button"
+                  onClick={() => setChecklistOpen((v) => !v)}
+                  className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="text-[13px] font-extrabold text-[#2E2A25]">
+                      스스로 들어보기 · 음색·주법 체크
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-[#FFFDF8] border border-[#DFD2BC] text-[11px] font-bold text-[#6E6355]">
+                      {checkedCount}/3 · 총점 미반영
+                    </span>
+                  </div>
+                  <span className="text-[11.5px] font-bold text-[#6E6355]">
+                    {checklistOpen ? '접기 ▲' : '펼치기 ▼'}
+                  </span>
+                </button>
+                {checklistOpen && (
+                  <div className="flex flex-col gap-1.5 pt-1 border-t border-[#E8DEC9]">
+                    {SELF_CHECK_ITEMS.map((label, idx) => (
+                      <label
+                        key={label}
+                        className="flex items-center gap-2.5 text-[12.5px] font-bold text-[#3D352B] cursor-pointer select-none"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={curChecks[idx]}
+                          onChange={() => toggleIdx(idx)}
+                          className="w-4 h-4 accent-[#2F8F6B] rounded shrink-0"
+                        />
+                        <span className={curChecks[idx] ? 'text-[#1E664B]' : ''}>{label}</span>
+                      </label>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           {/* 재생 + 타임라인 */}
           <div className="rounded-2xl bg-[#FAF5EA] border border-[#E3D7C3] p-4 flex items-center gap-3">

@@ -198,6 +198,17 @@ export function ReplayIcon({ className }: { className?: string }) {
   );
 }
 
+export function RepeatIcon({ className }: { className?: string }) {
+  return (
+    <svg {...base(className)}>
+      <path d="M17 3.5 20.5 7 17 10.5" />
+      <path d="M4 11V9a2 2 0 0 1 2-2h14.5" />
+      <path d="M7 20.5 3.5 17 7 13.5" />
+      <path d="M20 13v2a2 2 0 0 1-2 2H3.5" />
+    </svg>
+  );
+}
+
 export function AlertIcon({ className }: { className?: string }) {
   return (
     <svg {...base(className)}>

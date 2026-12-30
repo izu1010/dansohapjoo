@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { RangeMode } from '../data/arirang';
 
 export interface RecordedTake {
   id: string;
@@ -12,6 +13,9 @@ export interface RecordedTake {
   durationSec: number;
   startSongTime: number;
   speed: number;
+  loopRange?: { startSec: number; endSec: number } | null;
+  recordedWithDansoOn: boolean;
+  rangeMode: RangeMode;
 }
 
 export type MicErrorType = 'permission' | 'not_found' | 'unsupported' | 'unknown';
@@ -58,6 +62,9 @@ export function useRecorder() {
   const songTitleRef = useRef<string>('아리랑');
   const songStartTimeRef = useRef<number>(0);
   const speedRef = useRef<number>(1);
+  const loopRangeRef = useRef<{ startSec: number; endSec: number } | null>(null);
+  const recordedWithDansoOnRef = useRef<boolean>(false);
+  const rangeModeRef = useRef<RangeMode>('all10');
   const resolveStopRef = useRef<((take: RecordedTake | null) => void) | null>(null);
   const takesRef = useRef<RecordedTake[]>([]);
 
@@ -98,6 +105,9 @@ export function useRecorder() {
       songTitle: string,
       startSongTime: number,
       speed: number,
+      loopRange?: { startSec: number; endSec: number } | null,
+      dansoOnAtStart = false,
+      rangeModeAtStart: RangeMode = 'all10',
     ): Promise<boolean> => {
       setMicError(null);
 
@@ -166,6 +176,9 @@ export function useRecorder() {
         songTitleRef.current = songTitle;
         songStartTimeRef.current = startSongTime;
         speedRef.current = speed;
+        loopRangeRef.current = loopRange ?? null;
+        recordedWithDansoOnRef.current = dansoOnAtStart;
+        rangeModeRef.current = rangeModeAtStart;
         startedAtRef.current = performance.now();
         setElapsedSec(0);
 
@@ -212,6 +225,9 @@ export function useRecorder() {
             durationSec,
             startSongTime: songStartTimeRef.current,
             speed: speedRef.current,
+            loopRange: loopRangeRef.current,
+            recordedWithDansoOn: recordedWithDansoOnRef.current,
+            rangeMode: rangeModeRef.current,
           };
 
           setTakes((prev) => [take, ...prev]);
@@ -286,6 +302,12 @@ export function useRecorder() {
     });
   }, []);
 
+  const markDansoOnDuringRecording = useCallback(() => {
+    if (recorderRef.current && recorderRef.current.state === 'recording') {
+      recordedWithDansoOnRef.current = true;
+    }
+  }, []);
+
   return {
     isRecording,
     micLevel,
@@ -296,5 +318,6 @@ export function useRecorder() {
     stopRecording,
     clearMicError,
     deleteTake,
+    markDansoOnDuringRecording,
   };
 }

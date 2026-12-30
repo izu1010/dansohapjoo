@@ -1,12 +1,21 @@
-import { useEffect, useRef } from 'react';
-import { PITCHES, type RangeMode } from '../data/arirang';
+import { useEffect, useRef, useState } from 'react';
+import { PITCHES, type PlaybackSpeed, type RangeMode } from '../data/arirang';
 import {
   beatToTime,
+  getMeasureUnit,
   getTotalJeonggans,
+  sobakToTime,
   type SongSyncConfig,
+  type SongTimedBreathMark,
   type SongTimedNote,
   type SongTimedRestMark,
 } from '../data/songs';
+import type { AudioLoopConfig } from '../hooks/useDualAudioEngine';
+import {
+  drawPitchHanjaCanvas,
+  drawTextWithWaterCanvas,
+  measurePitchHanjaCanvas,
+} from './YulmyeongHanja';
 
 interface ScoreCanvasProps {
   songId: string;
@@ -15,14 +24,18 @@ interface ScoreCanvasProps {
   attribution: string;
   notes: SongTimedNote[];
   restMarks: SongTimedRestMark[];
+  breathMarks?: SongTimedBreathMark[];
   currentTime: number;
   isPlaying: boolean;
   dansoOn: boolean;
+  speed: PlaybackSpeed;
   rangeMode: RangeMode;
   showJanggu: boolean;
   showCountIn: boolean;
   sync: SongSyncConfig;
   duration: number;
+  loopConfig?: AudioLoopConfig;
+  loopIteration?: number;
 }
 
 interface LeafParticle {
@@ -68,31 +81,42 @@ export function ScoreCanvas({
   attribution,
   notes,
   restMarks,
+  breathMarks = [],
   currentTime,
   isPlaying,
   dansoOn,
+  speed,
   rangeMode,
   showJanggu,
   showCountIn,
   sync,
+  loopConfig,
+  loopIteration = 0,
 }: ScoreCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const particlesRef = useRef<LeafParticle[]>([]);
   const lastHitNoteIdRef = useRef<number>(-1);
+  const sameNoteBoxesRef = useRef<Array<{ x: number; y: number; w: number; h: number }>>([]);
+  const tipHideTimerRef = useRef<number | null>(null);
+  const [sameNoteTip, setSameNoteTip] = useState<{ x: number; y: number } | null>(null);
   const propsRef = useRef({
     jangdanName,
     jangguBeats,
     attribution,
     notes,
     restMarks,
+    breathMarks,
     currentTime,
     isPlaying,
     dansoOn,
+    speed,
     rangeMode,
     showJanggu,
     showCountIn,
     sync,
+    loopConfig,
+    loopIteration,
   });
 
   propsRef.current = {
@@ -101,20 +125,33 @@ export function ScoreCanvas({
     attribution,
     notes,
     restMarks,
+    breathMarks,
     currentTime,
     isPlaying,
     dansoOn,
+    speed,
     rangeMode,
     showJanggu,
     showCountIn,
     sync,
+    loopConfig,
+    loopIteration,
   };
 
   // 곡 전환 시 파티클과 히트 인덱스 즉시 초기화
   useEffect(() => {
     particlesRef.current = [];
     lastHitNoteIdRef.current = -1;
+    setSameNoteTip(null);
   }, [songId]);
+
+  useEffect(() => {
+    return () => {
+      if (tipHideTimerRef.current !== null) {
+        window.clearTimeout(tipHideTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -157,7 +194,9 @@ export function ScoreCanvas({
       const plotH = Math.max(120, height - topPad - bottomPad);
       const laneH = plotH / laneCount;
       const judgeX = Math.round(width * 0.23);
-      const pxPerSec = Math.max(145, Math.min(240, width * 0.22));
+      const basePxPerSec = Math.max(145, Math.min(240, width * 0.22));
+      const speedScale = p.speed > 1 ? 1 + (p.speed - 1) * 0.35 : 1;
+      const pxPerSec = Math.max(150, Math.min(320, basePxPerSec * speedScale));
 
       const beatsPerJangdan = Math.max(1, p.sync.beatsPerJangdan);
       const totalJeonggan = getTotalJeonggans(p.sync);
@@ -185,7 +224,7 @@ export function ScoreCanvas({
         ctx.stroke();
       }
 
-      // 2. 레인 배경 줄무늬 (아래→위: 0=중 … 9=청태)
+      // 2. 레인 배경 줄무늬 (아래→위: 0=중 … 9=중청태)
       for (let lane = 0; lane < laneCount; lane++) {
         const yTop = topPad + (laneCount - 1 - lane) * laneH;
         const isHigh = lane >= 5;
@@ -256,11 +295,21 @@ export function ScoreCanvas({
         ctx.stroke();
       }
 
-      const mainStartX = judgeX + (p.sync.mainStart - p.currentTime) * pxPerSec;
+      const mainStartTime = beatToTime(0, p.sync);
+      const mainStartX = judgeX + (mainStartTime - p.currentTime) * pxPerSec;
       if (mainStartX > 0) {
         ctx.fillStyle = 'rgba(217, 155, 38, 0.08)';
         ctx.fillRect(0, topPad, Math.min(width, mainStartX), plotH);
       }
+
+      const spb = Math.max(1, p.sync.sobaksPerBeat);
+      const p2StartBeat =
+        p.sync.part2StartSobak !== undefined ? Math.round(p.sync.part2StartSobak / spb) : null;
+      const interludeMeasures = Math.max(1, p.sync.interludeJangdans ?? 1);
+      const interludeStartBeat =
+        p2StartBeat !== null
+          ? Math.max(0, p2StartBeat - interludeMeasures * beatsPerJangdan)
+          : null;
 
       for (let b = 0; b <= totalJeonggan; b++) {
         const t = beatToTime(b, p.sync);
@@ -270,30 +319,68 @@ export function ScoreCanvas({
 
         const isJangdanStart = b % beatsPerJangdan === 0;
         const jangdanNum = Math.floor(b / beatsPerJangdan) + 1;
-        const beatInJangdan = b % beatsPerJangdan;
+        const isInterludeMeasure =
+          interludeStartBeat !== null &&
+          p2StartBeat !== null &&
+          b >= interludeStartBeat &&
+          b < p2StartBeat;
+        const isPart2 = p2StartBeat !== null && b >= p2StartBeat;
 
-        ctx.strokeStyle = isJangdanStart ? '#C9B491' : '#E7DCC8';
-        ctx.lineWidth = isJangdanStart ? 2 : 1;
+        ctx.strokeStyle =
+          b === p2StartBeat
+            ? '#E8833A'
+            : isJangdanStart
+              ? '#C9B491'
+              : '#E7DCC8';
+        ctx.lineWidth = b === p2StartBeat ? 2.5 : isJangdanStart ? 2 : 1;
         ctx.beginPath();
         ctx.moveTo(x, topPad);
         ctx.lineTo(x, topPad + plotH);
         ctx.stroke();
 
         if (isJangdanStart && b < totalJeonggan) {
-          const isMeasureMeter = p.jangdanName.includes('박자') || p.sync.sobaksPerBeat >= 6;
-          const unitLabel = isMeasureMeter ? '마디' : '장단';
-          drawRoundedRect(ctx, x + 6, 8, 56, 22, 11);
-          ctx.fillStyle = jangdanNum <= halfJangdans ? '#E4F3EC' : '#FDF0E4';
+          const unitLabel = getMeasureUnit(p.jangdanName, p.sync);
+
+          let badgeText = `${jangdanNum}${unitLabel}`;
+          let bg = jangdanNum <= halfJangdans ? '#E4F3EC' : '#FDF0E4';
+          let border = jangdanNum <= halfJangdans ? '#2F8F6B' : '#E8833A';
+          let fg = jangdanNum <= halfJangdans ? '#1E664B' : '#B45614';
+
+          if (isInterludeMeasure && interludeStartBeat !== null) {
+            const interludeIdx = Math.floor((b - interludeStartBeat) / beatsPerJangdan) + 1;
+            badgeText = interludeMeasures > 1 ? `간주 ${interludeIdx}` : '간주';
+            bg = '#FDF4DC';
+            border = '#D99B26';
+            fg = '#8C5B0A';
+          } else if (isPart2 && p2StartBeat !== null) {
+            const startNum = p.sync.part2MeasureStart ?? 17;
+            const p2Measure = Math.floor((b - p2StartBeat) / beatsPerJangdan) + startNum;
+            badgeText = p.sync.part2LabelPrefix
+              ? `${p.sync.part2LabelPrefix} ${p2Measure}${unitLabel}`
+              : `${p2Measure}${unitLabel}`;
+            bg = '#FDF0E4';
+            border = '#E8833A';
+            fg = '#B45614';
+          } else if (p2StartBeat !== null) {
+            bg = '#E4F3EC';
+            border = '#2F8F6B';
+            fg = '#1E664B';
+          }
+
+          ctx.font = '700 12px "NanumSquareRound", sans-serif';
+          const pillW = Math.max(48, Math.ceil(ctx.measureText(badgeText).width) + 18);
+          const pillX = x + 6;
+          drawRoundedRect(ctx, pillX, 8, pillW, 22, 11);
+          ctx.fillStyle = bg;
           ctx.fill();
-          ctx.strokeStyle = jangdanNum <= halfJangdans ? '#2F8F6B' : '#E8833A';
+          ctx.strokeStyle = border;
           ctx.lineWidth = 1.4;
           ctx.stroke();
 
-          ctx.fillStyle = jangdanNum <= halfJangdans ? '#1E664B' : '#B45614';
-          ctx.font = '700 12px "NanumSquareRound", sans-serif';
+          ctx.fillStyle = fg;
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillText(`${jangdanNum}${unitLabel}`, x + 34, 19);
+          ctx.fillText(badgeText, pillX + pillW / 2, 19);
         }
 
         if (p.showJanggu && b < totalJeonggan && p.jangguBeats.length > 0) {
@@ -304,7 +391,7 @@ export function ScoreCanvas({
             drawRoundedRect(ctx, x + 2, height - jangguStripH + 6, cellW - 4, jangguStripH - 12, 10);
             ctx.fill();
           }
-          const cueLabel = p.jangguBeats[beatInJangdan % p.jangguBeats.length];
+          const cueLabel = p.jangguBeats[b % p.jangguBeats.length];
           ctx.fillStyle = isCurrentBeat ? '#8C5B0A' : '#6E6355';
           ctx.font = `${isCurrentBeat ? '700 14.5px' : '700 13px'} "NanumSquareRound", sans-serif`;
           ctx.textAlign = 'center';
@@ -322,16 +409,82 @@ export function ScoreCanvas({
         ctx.stroke();
       }
 
-      // 5. 숨표 및 간주 안내 (△ 숨, △ 마침, △ 간주 (차임벨))
+      // 4.5 A-B 반복 구간 경계선 & 상단 A/B 깃발
+      const loop = p.loopConfig;
+      const isLoopOn = Boolean(loop && loop.enabled && loop.endSec - loop.startSec >= 0.35);
+      if (isLoopOn && loop) {
+        const ax = judgeX + (loop.startSec - p.currentTime) * pxPerSec;
+        const bx = judgeX + (loop.endSec - p.currentTime) * pxPerSec;
+
+        ctx.save();
+        // 반복 구간 바깥은 살짝 부드럽게 가라앉혀 반복 영역 집중도 향상
+        if (ax > 0) {
+          ctx.fillStyle = 'rgba(46, 42, 37, 0.045)';
+          ctx.fillRect(0, topPad, Math.min(width, ax), plotH);
+        }
+        if (bx < width) {
+          ctx.fillStyle = 'rgba(46, 42, 37, 0.045)';
+          ctx.fillRect(Math.max(0, bx), topPad, width - Math.max(0, bx), plotH);
+        }
+
+        // A 시작 경계선 + 깃발
+        if (ax >= -24 && ax <= width + 24) {
+          ctx.strokeStyle = '#1E664B';
+          ctx.lineWidth = 2.2;
+          ctx.setLineDash([5, 3]);
+          ctx.beginPath();
+          ctx.moveTo(ax, topPad);
+          ctx.lineTo(ax, topPad + plotH);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          drawRoundedRect(ctx, ax - 11, topPad + 4, 22, 18, 6);
+          ctx.fillStyle = '#2F8F6B';
+          ctx.fill();
+          ctx.fillStyle = '#FFFFFF';
+          ctx.font = '700 11px "NanumSquareRound", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('A', ax, topPad + 13.5);
+        }
+
+        // B 끝 경계선 + 깃발
+        if (bx >= -24 && bx <= width + 24) {
+          ctx.strokeStyle = '#B45614';
+          ctx.lineWidth = 2.2;
+          ctx.setLineDash([5, 3]);
+          ctx.beginPath();
+          ctx.moveTo(bx, topPad);
+          ctx.lineTo(bx, topPad + plotH);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          drawRoundedRect(ctx, bx - 11, topPad + 4, 22, 18, 6);
+          ctx.fillStyle = '#E8833A';
+          ctx.fill();
+          ctx.fillStyle = '#FFFFFF';
+          ctx.font = '700 11px "NanumSquareRound", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('B', bx, topPad + 13.5);
+        }
+        ctx.restore();
+      }
+
+      // 5. 숨표 및 간주 안내 (△ 숨, △ 마침, △ 간주)
+      const interludeSobaks = interludeMeasures * beatsPerJangdan * spb;
       for (const mark of p.restMarks) {
         const x = judgeX + (mark.tStart - p.currentTime) * pxPerSec;
         const isInterlude = mark.label.includes('간주');
-        const interludeW = isInterlude ? beatsPerJangdan * p.sync.beatDur * pxPerSec : 0;
+        const interludeEndT = isInterlude
+          ? sobakToTime(mark.s + interludeSobaks, p.sync)
+          : mark.tStart;
+        const interludeW = isInterlude ? Math.max(24, (interludeEndT - mark.tStart) * pxPerSec) : 0;
         if (x + interludeW < -140 || x > width + 140) continue;
 
         ctx.save();
         if (isInterlude) {
-          // 1마디 간주 구간 강조 배경 띠 + 중앙 차임벨 배지
+          // 간주 구간 강조 배경 띠 + 화면 내 고정 중앙 안내 배지
           ctx.fillStyle = 'rgba(217, 155, 38, 0.14)';
           ctx.fillRect(x, topPad, interludeW, plotH);
 
@@ -346,22 +499,38 @@ export function ScoreCanvas({
           ctx.stroke();
           ctx.setLineDash([]);
 
-          ctx.font = '700 13.5px "NanumSquareRound", sans-serif';
-          const pillW = Math.max(120, Math.ceil(ctx.measureText(mark.label).width) + 26);
-          const pillX = x + (interludeW - pillW) / 2;
-          const pillY = topPad + plotH * 0.44 - 16;
+          const countBeatsForHide =
+            p.sync.countInBeats ?? Math.min(4, Math.max(2, beatsPerJangdan + 1));
+          const isInterludeCountdownActive =
+            interludeMeasures > 1 &&
+            p.showCountIn &&
+            p.currentTime >= mark.tStart &&
+            p.currentTime < interludeEndT &&
+            interludeEndT - p.currentTime <= countBeatsForHide * p.sync.beatDur;
 
-          drawRoundedRect(ctx, pillX, pillY, pillW, 32, 16);
-          ctx.fillStyle = '#FDF4DC';
-          ctx.fill();
-          ctx.strokeStyle = '#D99B26';
-          ctx.lineWidth = 2;
-          ctx.stroke();
+          if (!isInterludeCountdownActive) {
+            ctx.font = '700 13.5px "NanumSquareRound", sans-serif';
+            const pillW = Math.max(120, Math.ceil(ctx.measureText(mark.label).width) + 26);
+            const visLeft = Math.max(x + 12, judgeX + 24);
+            const visRight = Math.min(x + interludeW - pillW - 12, width - pillW - 16);
+            const pillX =
+              visLeft <= visRight
+                ? Math.max(visLeft, Math.min(visRight, x + (interludeW - pillW) / 2))
+                : x + (interludeW - pillW) / 2;
+            const pillY = topPad + plotH * 0.44 - 16;
 
-          ctx.fillStyle = '#8C5B0A';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(mark.label, pillX + pillW / 2, pillY + 16);
+            drawRoundedRect(ctx, pillX, pillY, pillW, 32, 16);
+            ctx.fillStyle = '#FDF4DC';
+            ctx.fill();
+            ctx.strokeStyle = '#D99B26';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+
+            ctx.fillStyle = '#8C5B0A';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(mark.label, pillX + pillW / 2, pillY + 16);
+          }
         } else {
           ctx.font = '700 12px "NanumSquareRound", sans-serif';
           const pillW = Math.max(56, Math.ceil(ctx.measureText(mark.label).width) + 18);
@@ -379,151 +548,304 @@ export function ScoreCanvas({
         ctx.restore();
       }
 
-      // 6. 리듬 바 렌더링 (정확히 x = judgeX + (note.tStart - currentTime) * pxPerSec)
-      let hitActiveNow = false;
-      for (const note of p.notes) {
-        const x = judgeX + (note.tStart - p.currentTime) * pxPerSec;
-        const barW = Math.max(18, (note.tEnd - note.tStart) * pxPerSec - 3);
-        if (x + barW < -40 || x > width + 40) continue;
+      // 5.5 곡 초반·중간 빈 박/반박에 연한 '△' 쉼표 기호 자동 표시 (songs.ts 구조 유지)
+      const interludeRanges = p.restMarks
+        .filter((m) => m.label.includes('간주'))
+        .map((m) => ({ start: m.s, end: m.s + interludeSobaks }));
+      const isCoveredByRestMark = (sStart: number, sEnd: number) =>
+        interludeRanges.some((r) => sStart < r.end && sEnd > r.start) ||
+        p.restMarks.some((m) => !m.label.includes('간주') && m.s >= sStart && m.s < sEnd);
 
-        const pitch = PITCHES[note.p];
-        if (!pitch) continue;
-        const laneIndex = p.rangeMode === 'basic5' ? Math.min(4, note.p) : note.p;
-        const laneY = topPad + (laneCount - 1 - laneIndex) * laneH;
-        const barH = Math.max(22, Math.min(laneH - 8, p.rangeMode === 'basic5' ? 46 : 30));
-        const barY = laneY + (laneH - barH) / 2;
-
-        const isActive = p.currentTime >= note.tStart && p.currentTime < note.tEnd;
-        const isPast = p.currentTime >= note.tEnd;
-        if (isActive) hitActiveNow = true;
-
-        if (isActive && p.isPlaying && lastHitNoteIdRef.current !== note.id) {
-          lastHitNoteIdRef.current = note.id;
-          const burstCount = 7;
-          for (let i = 0; i < burstCount; i++) {
-            const angle = (Math.PI * 2 * i) / burstCount + (Math.random() - 0.5) * 0.5;
-            const speed = 42 + Math.random() * 68;
-            particlesRef.current.push({
-              x: judgeX,
-              y: barY + barH / 2,
-              vx: Math.cos(angle) * speed * 0.75,
-              vy: Math.sin(angle) * speed - 22,
-              life: 0,
-              maxLife: 0.55 + Math.random() * 0.25,
-              size: 4 + Math.random() * 3.5,
-              rot: Math.random() * Math.PI * 2,
-              vRot: (Math.random() - 0.5) * 6,
-              color: !p.dansoOn ? '#E05D5D' : i % 2 === 0 ? '#2F8F6B' : '#D99B26',
-              isLeaf: i % 2 === 0,
-            });
-          }
-        }
-
-        const radius = Math.min(12, barH / 2);
-        const primaryFill = pitch.isHigh ? '#E8833A' : '#2F8F6B';
-        const deepBorder = pitch.isHigh ? '#B45614' : '#1E664B';
-
+      const drawLightRestTriangle = (gapStartSobak: number, gapEndSobak: number) => {
+        if (gapEndSobak - gapStartSobak < 1) return;
+        if (isCoveredByRestMark(gapStartSobak, gapEndSobak)) return;
+        const tA = sobakToTime(gapStartSobak, p.sync);
+        const tB = sobakToTime(gapEndSobak, p.sync);
+        const xMid = judgeX + ((tA + tB) / 2 - p.currentTime) * pxPerSec;
+        if (xMid < -24 || xMid > width + 24) return;
         ctx.save();
-        if (isPast) ctx.globalAlpha = 0.45;
-
-        if (!p.dansoOn) {
-          drawRoundedRect(ctx, x, barY, barW, barH, radius);
-          ctx.fillStyle = isActive ? 'rgba(224, 93, 93, 0.22)' : 'rgba(252, 234, 234, 0.85)';
-          ctx.fill();
-          ctx.strokeStyle = '#E05D5D';
-          ctx.lineWidth = isActive ? 3.2 : 2.3;
-          ctx.setLineDash([6, 4]);
-          ctx.stroke();
-          ctx.setLineDash([]);
-        } else {
-          drawRoundedRect(ctx, x, barY + 2.5, barW, barH, radius);
-          ctx.fillStyle = deepBorder;
-          ctx.fill();
-
-          drawRoundedRect(ctx, x, barY, barW, barH, radius);
-          ctx.fillStyle = isActive ? (pitch.isHigh ? '#F19652' : '#38A27A') : primaryFill;
-          ctx.fill();
-
-          if (barW > 24) {
-            drawRoundedRect(ctx, x + 5, barY + 3, barW - 10, Math.max(4, barH * 0.26), 4);
-            ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
-            ctx.fill();
-          }
-
-          if (barW > 95) {
-            ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
-            ctx.lineWidth = 2;
-            const seg = Math.floor(barW / 68);
-            for (let s = 1; s < seg; s++) {
-              const mx = x + (barW * s) / seg;
-              ctx.beginPath();
-              ctx.moveTo(mx, barY + 4);
-              ctx.lineTo(mx, barY + barH - 4);
-              ctx.stroke();
-            }
-          }
-        }
-
-        // 바 안 율명 한글 + 한자 표시 (가사 미표시)
-        const baseTextColor = !p.dansoOn ? '#A83232' : '#FFFFFF';
-        const hangulSize = p.rangeMode === 'basic5' ? 15 : 13;
-        const hanjaSize = p.rangeMode === 'basic5' ? 12.5 : 11;
-        const centerY = barY + barH / 2 + 0.5;
-        const hanjaFull =
-          pitch.altHanja && barW >= 82 ? `${pitch.hanja}(${pitch.altHanja})` : pitch.hanja;
-
+        ctx.fillStyle = 'rgba(110, 99, 85, 0.52)';
+        ctx.font = '700 13px "NanumSquareRound", sans-serif';
+        ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-
-        if (barW >= 54) {
-          ctx.fillStyle = baseTextColor;
-          ctx.font = `700 ${hangulSize}px "NanumSquareRound", "Noto Serif KR", sans-serif`;
-          ctx.textAlign = 'left';
-          const hangulWidth = ctx.measureText(pitch.name).width;
-          ctx.fillText(pitch.name, x + 10, centerY);
-
-          ctx.save();
-          ctx.globalAlpha = (isPast ? 0.45 : 1) * 0.85;
-          ctx.font = `700 ${hanjaSize}px "Noto Serif KR", "NanumSquareRound", serif`;
-          ctx.fillText(hanjaFull, x + 10 + hangulWidth + 4, centerY + 0.5);
-          ctx.restore();
-        } else if (barW >= 32) {
-          ctx.font = `700 ${hangulSize - 1}px "NanumSquareRound", "Noto Serif KR", sans-serif`;
-          const w1 = ctx.measureText(pitch.name).width;
-          ctx.font = `700 ${hanjaSize - 1}px "Noto Serif KR", "NanumSquareRound", serif`;
-          const w2 = ctx.measureText(pitch.hanja).width;
-          const totalW = w1 + 2.5 + w2;
-          const startX = x + (barW - totalW) / 2;
-
-          ctx.textAlign = 'left';
-          ctx.fillStyle = baseTextColor;
-          ctx.font = `700 ${hangulSize - 1}px "NanumSquareRound", "Noto Serif KR", sans-serif`;
-          ctx.fillText(pitch.name, startX, centerY);
-
-          ctx.save();
-          ctx.globalAlpha = (isPast ? 0.45 : 1) * 0.84;
-          ctx.font = `700 ${hanjaSize - 1}px "Noto Serif KR", "NanumSquareRound", serif`;
-          ctx.fillText(pitch.hanja, startX + w1 + 2.5, centerY + 0.5);
-          ctx.restore();
-        } else {
-          ctx.textAlign = 'center';
-          ctx.fillStyle = baseTextColor;
-          ctx.font = `700 ${hangulSize - 1.5}px "NanumSquareRound", "Noto Serif KR", sans-serif`;
-          ctx.fillText(pitch.name, x + barW / 2, centerY);
-
-          const hanjaY = barY - 7;
-          if (hanjaY > topPad + 6) {
-            ctx.save();
-            ctx.globalAlpha = (isPast ? 0.45 : 1) * 0.82;
-            ctx.fillStyle = !p.dansoOn ? '#A83232' : deepBorder;
-            ctx.font = `700 10px "Noto Serif KR", "NanumSquareRound", serif`;
-            ctx.fillText(pitch.hanja, x + barW / 2, hanjaY);
-            ctx.restore();
-          }
-        }
+        ctx.fillText('△', xMid, topPad + plotH * 0.5);
         ctx.restore();
+      };
+
+      if (p.notes.length > 0 && p.notes[0].s >= 1) {
+        drawLightRestTriangle(0, p.notes[0].s);
+      }
+      for (let i = 1; i < p.notes.length; i++) {
+        const prevEnd = p.notes[i - 1].s + p.notes[i - 1].d;
+        const currStart = p.notes[i].s;
+        if (currStart - prevEnd >= 1) {
+          drawLightRestTriangle(prevEnd, currStart);
+        }
       }
 
-      if (p.currentTime < p.sync.mainStart - 0.1) {
+      // 숨표(∨) 표시 대상 노트 계산: 첫 프레이즈, 긴 쉼표(restMarks) 직후, 그리고 곡별 지정 breathMarks
+      const breathNoteIds = new Set<number>();
+      const matchedBreathSobaks = new Set<number>();
+      if (p.notes.length > 0) {
+        breathNoteIds.add(p.notes[0].id);
+      }
+      for (let i = 1; i < p.notes.length; i++) {
+        const prev = p.notes[i - 1];
+        const curr = p.notes[i];
+        const prevEnd = prev.s + prev.d;
+        const hasRestBetween = p.restMarks.some((m) => m.s >= prevEnd - 0.5 && m.s < curr.s);
+        const longGap = curr.tStart - prev.tEnd >= p.sync.beatDur * 1.2;
+        if (hasRestBetween || longGap) {
+          breathNoteIds.add(curr.id);
+        }
+      }
+      for (const bm of p.breathMarks) {
+        const nearNote = p.notes.find((n) => n.s >= bm.s - 0.5 && n.s <= bm.s + 1.5);
+        if (nearNote) {
+          breathNoteIds.add(nearNote.id);
+          matchedBreathSobaks.add(bm.s);
+        }
+      }
+
+      const drawBreathV = (bx: number, by: number, isPastMark: boolean) => {
+        if (bx < -20 || bx > width + 20) return;
+        ctx.save();
+        ctx.globalAlpha = isPastMark ? 0.5 : 0.96;
+        ctx.font = '800 13.5px "NanumSquareRound", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = '#FFFDF8';
+        ctx.strokeText('∨', bx, by);
+        ctx.fillStyle = '#B45614';
+        ctx.fillText('∨', bx, by);
+        ctx.restore();
+      };
+
+      // 노트에 직접 매칭되지 않은 독립 breathMarks 표시
+      for (const bm of p.breathMarks) {
+        if (matchedBreathSobaks.has(bm.s)) continue;
+        const bx = judgeX + (bm.tStart - p.currentTime) * pxPerSec;
+        drawBreathV(bx, topPad + 14, p.currentTime >= bm.tStart);
+      }
+
+      // 같은 음 연속 그룹 판별 (툴팁 히트박스용)
+      const sameNoteGroupIds = new Set<number>();
+      for (let i = 0; i < p.notes.length; i++) {
+        if (p.notes[i].isSameAsPrev) {
+          sameNoteGroupIds.add(p.notes[i].id);
+          if (i > 0) sameNoteGroupIds.add(p.notes[i - 1].id);
+        }
+      }
+      const nextSameNoteBoxes: Array<{ x: number; y: number; w: number; h: number }> = [];
+
+      // 6. 리듬 바 렌더링 (기본음 먼저 → 높은음 나중 렌더하여 5음 모드 겹침 시 주황 높은음 시인성 확보)
+      // 모든 노트 바(지나간 음·예정 음·단소 ON/OFF)를 100% 불투명 채움으로 그려 지속음 내부에 세로 박자선이 절대 비치지 않게 처리
+      let hitActiveNow = false;
+      for (let pass = 0; pass < 2; pass++) {
+        for (const note of p.notes) {
+          const isHighNote = note.p >= 5;
+          if ((pass === 0 && isHighNote) || (pass === 1 && !isHighNote)) continue;
+
+          const x = judgeX + (note.tStart - p.currentTime) * pxPerSec;
+          const barW = Math.max(18, (note.tEnd - note.tStart) * pxPerSec - 3);
+          if (x + barW < -40 || x > width + 40) continue;
+
+          const pitch = PITCHES[note.p];
+          if (!pitch) continue;
+          const laneIndex = p.rangeMode === 'basic5' ? note.p % 5 : note.p;
+          const laneY = topPad + (laneCount - 1 - laneIndex) * laneH;
+          const barH = Math.max(22, Math.min(laneH - 10, p.rangeMode === 'basic5' ? 44 : 30));
+          const highOffsetY = p.rangeMode === 'basic5' && pitch.isHigh ? -2.5 : 0;
+          const barY = Math.max(topPad + 2, laneY + (laneH - barH) / 2 + highOffsetY);
+
+          if (sameNoteGroupIds.has(note.id)) {
+            nextSameNoteBoxes.push({ x, y: barY, w: barW, h: barH });
+          }
+
+          const isActive = p.currentTime >= note.tStart && p.currentTime < note.tEnd;
+          const isPast = p.currentTime >= note.tEnd;
+          if (isActive) hitActiveNow = true;
+
+          if (isActive && p.isPlaying && lastHitNoteIdRef.current !== note.id) {
+            lastHitNoteIdRef.current = note.id;
+            const burstCount = 7;
+            for (let i = 0; i < burstCount; i++) {
+              const angle = (Math.PI * 2 * i) / burstCount + (Math.random() - 0.5) * 0.5;
+              const pSpeed = 42 + Math.random() * 68;
+              particlesRef.current.push({
+                x: judgeX,
+                y: barY + barH / 2,
+                vx: Math.cos(angle) * pSpeed * 0.75,
+                vy: Math.sin(angle) * pSpeed - 22,
+                life: 0,
+                maxLife: 0.55 + Math.random() * 0.25,
+                size: 4 + Math.random() * 3.5,
+                rot: Math.random() * Math.PI * 2,
+                vRot: (Math.random() - 0.5) * 6,
+                color: pitch.isHigh
+                  ? i % 2 === 0
+                    ? '#E8833A'
+                    : '#D99B26'
+                  : !p.dansoOn
+                    ? '#2F8F6B'
+                    : i % 2 === 0
+                      ? '#2F8F6B'
+                      : '#D99B26',
+                isLeaf: i % 2 === 0,
+              });
+            }
+          }
+
+          const radius = Math.min(12, barH / 2);
+          const solidFill = pitch.isHigh
+            ? isPast
+              ? '#E2A77B'
+              : isActive
+                ? '#F19652'
+                : '#E8833A'
+            : isPast
+              ? '#7DB8A0'
+              : isActive
+                ? '#38A27A'
+                : '#2F8F6B';
+          const solidShadow = pitch.isHigh
+            ? isPast
+              ? '#C58A5E'
+              : '#B45614'
+            : isPast
+              ? '#609B84'
+              : '#1E664B';
+          const hollowFill = pitch.isHigh
+            ? isPast
+              ? '#FBF3EC'
+              : isActive
+                ? '#FDE0C6'
+                : '#FEF3E8'
+            : isPast
+              ? '#EFF6F2'
+              : isActive
+                ? '#D0EDDF'
+                : '#EBF6F0';
+          const hollowStroke = pitch.isHigh
+            ? isPast
+              ? '#DDA982'
+              : '#E8833A'
+            : isPast
+              ? '#8CC0AC'
+              : '#2F8F6B';
+          const hollowText = pitch.isHigh
+            ? isPast
+              ? '#A6693D'
+              : '#B45614'
+            : isPast
+              ? '#4D806B'
+              : '#1E664B';
+
+          ctx.save();
+          if (!p.dansoOn) {
+            // 단소 OFF(내 차례): 100% 불투명 한지 채움 + 점선 테두리 (내부 세로선 완전 차단)
+            if (p.rangeMode === 'basic5' && pitch.isHigh) {
+              drawRoundedRect(ctx, x - 1, barY - 1, barW + 2, barH + 2, radius + 1);
+              ctx.fillStyle = '#FFFDF8';
+              ctx.fill();
+            }
+            drawRoundedRect(ctx, x, barY, barW, barH, radius);
+            ctx.fillStyle = hollowFill;
+            ctx.fill();
+            ctx.strokeStyle = hollowStroke;
+            ctx.lineWidth = isActive ? 3.2 : 2.4;
+            ctx.setLineDash([6, 4]);
+            ctx.stroke();
+            ctx.setLineDash([]);
+          } else {
+            // 5음 확대 모드 높은음 바 외곽 한지 테두리 강조 (같은 레인 기본음과 겹침 대비)
+            if (p.rangeMode === 'basic5' && pitch.isHigh) {
+              drawRoundedRect(ctx, x - 1.5, barY - 1.5, barW + 3, barH + 4.5, radius + 1.5);
+              ctx.fillStyle = '#FFFDF8';
+              ctx.fill();
+            }
+
+            drawRoundedRect(ctx, x, barY + 2.5, barW, barH, radius);
+            ctx.fillStyle = solidShadow;
+            ctx.fill();
+
+            drawRoundedRect(ctx, x, barY, barW, barH, radius);
+            ctx.fillStyle = solidFill;
+            ctx.fill();
+
+            if (barW > 24) {
+              drawRoundedRect(ctx, x + 5, barY + 3, barW - 10, Math.max(4, barH * 0.24), 4);
+              ctx.fillStyle = isPast ? 'rgba(255, 255, 255, 0.16)' : 'rgba(255, 255, 255, 0.24)';
+              ctx.fill();
+            }
+          }
+
+          // 숨표(∨ 들숨): 첫 프레이즈 진입 직전, 긴 쉼표 직후, 곡별 지정 숨표 위치에 표시
+          if (breathNoteIds.has(note.id)) {
+            const breathX = x - 5;
+            const breathY = Math.max(topPad + 11, barY - 6);
+            drawBreathV(breathX, breathY, isPast);
+          }
+
+          // 바 안 율명 한글 + 정간보 한자(벡터 삼수변 조합) 표시 (가사 미표시)
+          const baseTextColor = !p.dansoOn ? hollowText : '#FFFFFF';
+          const hangulSize = p.rangeMode === 'basic5' ? 14.5 : 12.5;
+          const hanjaSize = p.rangeMode === 'basic5' ? 12.5 : 11;
+          const centerY = barY + barH / 2 + 0.5;
+
+          ctx.textBaseline = 'middle';
+
+          if (barW >= 58) {
+            ctx.fillStyle = baseTextColor;
+            ctx.font = `700 ${hangulSize}px "NanumSquareRound", "Noto Serif KR", sans-serif`;
+            ctx.textAlign = 'left';
+            const hangulWidth = ctx.measureText(pitch.name).width;
+            ctx.fillText(pitch.name, x + 9, centerY);
+
+            ctx.save();
+            ctx.globalAlpha = 0.92;
+            ctx.fillStyle = baseTextColor;
+            drawPitchHanjaCanvas(ctx, pitch, x + 9 + hangulWidth + 3.5, centerY + 0.4, hanjaSize, 'left');
+            ctx.restore();
+          } else if (barW >= 34) {
+            ctx.font = `700 ${hangulSize - 1}px "NanumSquareRound", "Noto Serif KR", sans-serif`;
+            const w1 = ctx.measureText(pitch.name).width;
+            const w2 = measurePitchHanjaCanvas(ctx, pitch, hanjaSize - 1);
+            const totalW = w1 + 2.5 + w2;
+            const startX = x + (barW - totalW) / 2;
+
+            ctx.textAlign = 'left';
+            ctx.fillStyle = baseTextColor;
+            ctx.font = `700 ${hangulSize - 1}px "NanumSquareRound", "Noto Serif KR", sans-serif`;
+            ctx.fillText(pitch.name, startX, centerY);
+
+            ctx.save();
+            ctx.globalAlpha = 0.9;
+            ctx.fillStyle = baseTextColor;
+            drawPitchHanjaCanvas(ctx, pitch, startX + w1 + 2.5, centerY + 0.4, hanjaSize - 1, 'left');
+            ctx.restore();
+          } else {
+            ctx.textAlign = 'center';
+            ctx.fillStyle = baseTextColor;
+            ctx.font = `700 ${hangulSize - 1.5}px "NanumSquareRound", "Noto Serif KR", sans-serif`;
+            ctx.fillText(pitch.name, x + barW / 2, centerY);
+
+            const hanjaY = barY - 7;
+            if (hanjaY > topPad + 6) {
+              ctx.save();
+              ctx.globalAlpha = isPast ? 0.65 : 0.92;
+              ctx.fillStyle = hollowText;
+              drawPitchHanjaCanvas(ctx, pitch, x + barW / 2, hanjaY, 10, 'center');
+              ctx.restore();
+            }
+          }
+          ctx.restore();
+        }
+      }
+      sameNoteBoxesRef.current = nextSameNoteBoxes;
+
+      if (p.currentTime < mainStartTime - 0.1) {
         lastHitNoteIdRef.current = -1;
       }
 
@@ -584,53 +906,130 @@ export function ScoreCanvas({
       }
       particlesRef.current = nextParticles;
 
-      // 9. 전주 진행률 배지 & 예비박 카운트다운 + '들숨! 준비'
-      if (p.currentTime < p.sync.mainStart) {
-        const remaining = p.sync.mainStart - p.currentTime;
-        const progress = Math.min(1, Math.max(0, p.currentTime / Math.max(0.1, p.sync.mainStart)));
-
-        const badgeW = 148;
-        drawRoundedRect(ctx, width - badgeW - 14, topPad + 12, badgeW, 30, 15);
-        ctx.fillStyle = '#FDF4DC';
+      // 9. 전주 / 간주 / 2절 안내 배지(상단 바 영역) & 예비박 카운트다운
+      const countBeats = p.sync.countInBeats ?? Math.min(4, Math.max(2, beatsPerJangdan + 1));
+      const drawCountInBox = (countNum: number) => {
+        const cx = judgeX + 92;
+        const cy = topPad + plotH * 0.44;
+        ctx.save();
+        drawRoundedRect(ctx, cx - 72, cy - 52, 144, 104, 24);
+        ctx.fillStyle = 'rgba(255, 253, 248, 0.95)';
         ctx.fill();
-        ctx.strokeStyle = '#D99B26';
-        ctx.lineWidth = 1.6;
+        ctx.strokeStyle = countNum === 1 ? '#E05D5D' : '#D99B26';
+        ctx.lineWidth = 3;
         ctx.stroke();
 
-        ctx.fillStyle = '#6E4F12';
-        ctx.font = '700 12.5px "NanumSquareRound", sans-serif';
+        ctx.fillStyle = countNum === 1 ? '#C93B3B' : '#B45614';
+        ctx.font = '700 48px "Jua", sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(`전주 중 · ${Math.round(progress * 100)}%`, width - badgeW / 2 - 14, topPad + 27);
+        ctx.fillText(String(countNum), cx, cy - 10);
 
-        const countBeats = Math.min(4, Math.max(2, beatsPerJangdan + 1));
-        const countWindow = countBeats * p.sync.beatDur;
-        if (p.showCountIn && remaining <= countWindow && remaining > 0) {
-          const beatLeft = Math.ceil(remaining / p.sync.beatDur);
-          const countNum = Math.min(countBeats, Math.max(1, beatLeft));
-          const cx = judgeX + 92;
-          const cy = topPad + plotH * 0.44;
+        ctx.fillStyle = '#2E2A25';
+        ctx.font = '700 14.5px "NanumSquareRound", sans-serif';
+        ctx.fillText(countNum === 1 ? '들숨! 준비' : '박자 맞추기', cx, cy + 30);
+        ctx.restore();
+      };
 
-          ctx.save();
-          drawRoundedRect(ctx, cx - 72, cy - 52, 144, 104, 24);
-          ctx.fillStyle = 'rgba(255, 253, 248, 0.94)';
+      const drawHeaderStatusPill = (
+        text: string,
+        bg: string,
+        border: string,
+        fg: string,
+      ) => {
+        ctx.save();
+        ctx.font = '700 11.5px "NanumSquareRound", sans-serif';
+        const badgeW = Math.max(114, Math.ceil(ctx.measureText(text).width) + 22);
+        const badgeX = headerRightCursor - badgeW;
+        if (badgeX > 120) {
+          drawRoundedRect(ctx, badgeX, 7, badgeW, 24, 12);
+          ctx.fillStyle = bg;
           ctx.fill();
-          ctx.strokeStyle = countNum === 1 ? '#E05D5D' : '#D99B26';
-          ctx.lineWidth = 3;
+          ctx.strokeStyle = border;
+          ctx.lineWidth = 1.4;
           ctx.stroke();
 
-          ctx.fillStyle = countNum === 1 ? '#C93B3B' : '#B45614';
-          ctx.font = '700 48px "Jua", sans-serif';
+          ctx.fillStyle = fg;
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillText(String(countNum), cx, cy - 10);
-
-          ctx.fillStyle = '#2E2A25';
-          ctx.font = '700 14.5px "NanumSquareRound", sans-serif';
-          ctx.fillText(countNum === 1 ? '들숨! 준비' : '박자 맞추기', cx, cy + 30);
-          ctx.restore();
+          ctx.fillText(text, badgeX + badgeW / 2, 19.5);
+          headerRightCursor = badgeX - 6;
         }
-      } else if (p.currentTime >= mainEnd) {
+        ctx.restore();
+      };
+
+      const interludeStartTime =
+        interludeStartBeat !== null ? beatToTime(interludeStartBeat, p.sync) : null;
+      const p2StartTime = p2StartBeat !== null ? beatToTime(p2StartBeat, p.sync) : null;
+
+      let headerRightCursor = width - 10;
+      if (p.currentTime < mainStartTime) {
+        const remaining = mainStartTime - p.currentTime;
+        const beatsLeft = Math.max(1, Math.ceil(remaining / Math.max(0.2, p.sync.beatDur)));
+        const introBadgeText =
+          remaining <= p.sync.beatDur * 1.25
+            ? '전주 중 · 곧 시작'
+            : `전주 중 · ${beatsLeft}박 남음`;
+        drawHeaderStatusPill(introBadgeText, '#FDF4DC', '#D99B26', '#6E4F12');
+
+        const countWindow = countBeats * p.sync.beatDur;
+        // 반복 2회차 이상에서는 큰 숫자 박스 대신 차분한 1박 들숨 배지만 표시해 깜빡임 방지
+        if (p.showCountIn && remaining > 0.02) {
+          if (isLoopOn && p.loopIteration > 0) {
+            if (remaining <= p.sync.beatDur) {
+              const pillW = 136;
+              drawRoundedRect(ctx, judgeX + 18, topPad + 12, pillW, 28, 14);
+              ctx.fillStyle = 'rgba(255, 253, 248, 0.94)';
+              ctx.fill();
+              ctx.strokeStyle = '#E05D5D';
+              ctx.lineWidth = 1.8;
+              ctx.stroke();
+              ctx.fillStyle = '#B43838';
+              ctx.font = '700 12.5px "NanumSquareRound", sans-serif';
+              ctx.textAlign = 'center';
+              ctx.textBaseline = 'middle';
+              ctx.fillText('1박 들숨 · 다시 시작', judgeX + 18 + pillW / 2, topPad + 26);
+            }
+          } else if (remaining <= countWindow) {
+            const beatLeft = Math.ceil(remaining / p.sync.beatDur);
+            const countNum = Math.min(countBeats, Math.max(1, beatLeft));
+            drawCountInBox(countNum);
+          }
+        }
+      } else if (
+        interludeMeasures > 1 &&
+        interludeStartTime !== null &&
+        p2StartTime !== null &&
+        p.currentTime >= interludeStartTime &&
+        p.currentTime < p2StartTime
+      ) {
+        const remainingToP2 = p2StartTime - p.currentTime;
+        const beatsLeft = Math.max(1, Math.ceil(remainingToP2 / Math.max(0.2, p.sync.beatDur)));
+        const interludeStatusText =
+          remainingToP2 <= p.sync.beatDur * 1.25
+            ? '간주 중 · 곧 2절 시작!'
+            : `간주 중 · 다음 연주를 준비하세요! (${beatsLeft}박)`;
+        drawHeaderStatusPill(interludeStatusText, '#FDF4DC', '#D99B26', '#6E4F12');
+
+        const countWindow = countBeats * p.sync.beatDur;
+        if (p.showCountIn && remainingToP2 > 0.02 && remainingToP2 <= countWindow) {
+          const beatLeft = Math.ceil(remainingToP2 / p.sync.beatDur);
+          const countNum = Math.min(countBeats, Math.max(1, beatLeft));
+          drawCountInBox(countNum);
+        }
+      } else if (
+        p.sync.part2NoGuideInAr &&
+        p2StartTime !== null &&
+        p.currentTime >= p2StartTime &&
+        p.currentTime < mainEnd
+      ) {
+        drawHeaderStatusPill(
+          '2절 · 반주에 맞춰 직접 연주해 보세요',
+          '#FDF0E4',
+          '#E8833A',
+          '#9E450B',
+        );
+      } else if (p.currentTime >= mainEnd && !isLoopOn) {
         drawRoundedRect(ctx, judgeX + 20, topPad + 14, 168, 30, 15);
         ctx.fillStyle = '#E4F3EC';
         ctx.fill();
@@ -644,13 +1043,83 @@ export function ScoreCanvas({
         ctx.fillText('여음 · 멋지게 마쳤어요', judgeX + 104, topPad + 29);
       }
 
-      // 10. 우측 하단 작은 주석
+      // 9.2 본곡 중 A-B 반복 전환 직전 1박 들숨 준비 안내 (깜빡임 없이 부드럽게 표시)
+      if (isLoopOn && loop && p.showCountIn && p.isPlaying && p.currentTime >= mainStartTime) {
+        const remainToB = loop.endSec - p.currentTime;
+        const cueWindow = Math.min(p.sync.beatDur, (loop.endSec - loop.startSec) * 0.35);
+        if (remainToB > 0.05 && remainToB <= cueWindow) {
+          const pillW = 148;
+          ctx.save();
+          drawRoundedRect(ctx, judgeX + 18, topPad + 12, pillW, 28, 14);
+          ctx.fillStyle = 'rgba(255, 253, 248, 0.94)';
+          ctx.fill();
+          ctx.strokeStyle = '#D99B26';
+          ctx.lineWidth = 1.8;
+          ctx.stroke();
+          ctx.fillStyle = '#8C5B0A';
+          ctx.font = '700 12.5px "NanumSquareRound", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('곧 A로 반복 · 들숨', judgeX + 18 + pillW / 2, topPad + 26);
+          ctx.restore();
+        }
+      }
+
+      // 9.5 고배속(1.5× 이상) 음질/기기 안내 배지 (상단 바 영역에 배치해 중청태 줄 가림 방지)
+      if (p.speed >= 1.5) {
+        const noticeText = `고배속 ${p.speed}× · 음질 저하 가능`;
+        ctx.save();
+        ctx.font = '700 11px "NanumSquareRound", sans-serif';
+        const pillW = Math.ceil(ctx.measureText(noticeText).width) + 20;
+        const pillX = headerRightCursor - pillW;
+        if (pillX > 120) {
+          drawRoundedRect(ctx, pillX, 7, pillW, 24, 12);
+          ctx.fillStyle = 'rgba(255, 246, 226, 0.96)';
+          ctx.fill();
+          ctx.strokeStyle = '#E7C67A';
+          ctx.lineWidth = 1.3;
+          ctx.stroke();
+          ctx.fillStyle = '#8C5B0A';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(noticeText, pillX + pillW / 2, 19.5);
+        }
+        ctx.restore();
+      }
+
+      // 10. 하단 범례(5음 모드) & 우측 하단 작은 주석
       const noteY = p.showJanggu ? height - jangguStripH - 12 : height - 10;
-      ctx.fillStyle = 'rgba(110, 99, 85, 0.78)';
-      ctx.font = '700 11px "NanumSquareRound", "Noto Serif KR", sans-serif';
-      ctx.textAlign = 'right';
-      ctx.textBaseline = 'bottom';
-      ctx.fillText(p.attribution, width - 10, noteY);
+
+      if (p.rangeMode === 'basic5') {
+        const legendText = '주황색 = 높은음(청성·중청성 / 역취)';
+        ctx.save();
+        ctx.font = '700 11.5px "NanumSquareRound", sans-serif';
+        const textW = ctx.measureText(legendText).width;
+        const chipW = textW + 26;
+        const chipH = 22;
+        const chipX = 10;
+        const chipY = noteY - chipH + 3;
+        drawRoundedRect(ctx, chipX, chipY, chipW, chipH, 11);
+        ctx.fillStyle = 'rgba(253, 240, 228, 0.92)';
+        ctx.fill();
+        ctx.strokeStyle = '#E8833A';
+        ctx.lineWidth = 1.3;
+        ctx.stroke();
+
+        ctx.fillStyle = '#E8833A';
+        ctx.beginPath();
+        ctx.arc(chipX + 11, chipY + chipH / 2, 4, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#B45614';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(legendText, chipX + 19, chipY + chipH / 2 + 0.5);
+        ctx.restore();
+      }
+
+      ctx.fillStyle = 'rgba(110, 99, 85, 0.82)';
+      drawTextWithWaterCanvas(ctx, p.attribution, width - 10, noteY - 6, 11, 'right', 700);
 
       ctx.restore();
       rafId = requestAnimationFrame(draw);
@@ -663,9 +1132,62 @@ export function ScoreCanvas({
     };
   }, []);
 
+  const inspectSameNotePointer = (
+    clientX: number,
+    clientY: number,
+    autoHideMs?: number,
+  ) => {
+    const el = containerRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const x = clientX - rect.left;
+    const y = clientY - rect.top;
+    const hit = sameNoteBoxesRef.current.find(
+      (b) => x >= b.x - 4 && x <= b.x + b.w + 4 && y >= b.y - 4 && y <= b.y + b.h + 4,
+    );
+    if (tipHideTimerRef.current !== null) {
+      window.clearTimeout(tipHideTimerRef.current);
+      tipHideTimerRef.current = null;
+    }
+    if (hit) {
+      const clampedX = Math.max(150, Math.min(rect.width - 150, hit.x + hit.w / 2));
+      const clampedY = Math.max(46, hit.y - 10);
+      setSameNoteTip({ x: clampedX, y: clampedY });
+      if (autoHideMs) {
+        tipHideTimerRef.current = window.setTimeout(() => {
+          setSameNoteTip(null);
+          tipHideTimerRef.current = null;
+        }, autoHideMs);
+      }
+    } else {
+      setSameNoteTip(null);
+    }
+  };
+
   return (
     <div ref={containerRef} className="w-full h-full relative overflow-hidden rounded-r-[20px]">
-      <canvas ref={canvasRef} className="block w-full h-full" />
+      <canvas
+        ref={canvasRef}
+        className="block w-full h-full"
+        onPointerMove={(e) => {
+          if (e.pointerType === 'mouse') {
+            inspectSameNotePointer(e.clientX, e.clientY);
+          }
+        }}
+        onPointerDown={(e) => {
+          inspectSameNotePointer(e.clientX, e.clientY, 3200);
+        }}
+        onPointerLeave={() => setSameNoteTip(null)}
+      />
+      {sameNoteTip && (
+        <div
+          role="tooltip"
+          style={{ left: sameNoteTip.x, top: sameNoteTip.y }}
+          className="pointer-events-none absolute -translate-x-1/2 -translate-y-full z-20 px-2.5 py-1 rounded-full bg-[#FFFDF8]/96 border border-[#E8833A] text-[#9E450B] text-[11px] font-bold whitespace-nowrap shadow-sm"
+        >
+          같은 음 연속: 혀 대신 호흡·손가락으로 가볍게 구분
+        </div>
+      )}
     </div>
   );
 }

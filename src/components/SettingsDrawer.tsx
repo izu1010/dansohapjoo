@@ -1,8 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
-import { DEFAULT_SETTINGS, type AppSettings } from '../data/arirang';
-import type { SongData, SongSyncConfig } from '../data/songs';
+import { DEFAULT_SETTINGS, PITCHES, type AppSettings } from '../data/arirang';
+import {
+  buildPiecewiseBoundaries,
+  calibrateSyncFromTaps,
+  getCurrentPositionLabel,
+  sobakToTime,
+  type SongData,
+  type SongSyncConfig,
+} from '../data/songs';
 import type { DualAudioSources, TrackLoadState } from '../hooks/useDualAudioEngine';
 import { CloseIcon, ReplayIcon, UploadIcon } from './Icons';
+import { formatPitchHanjaPlain } from './YulmyeongHanja';
 
 interface SettingsDrawerProps {
   open: boolean;
@@ -16,6 +24,8 @@ interface SettingsDrawerProps {
   sources: DualAudioSources;
   fullState: TrackLoadState;
   mrState: TrackLoadState;
+  fullDuration: number | null;
+  mrDuration: number | null;
   currentTime: number;
   isPlaying: boolean;
   onSelectLocalFile: (track: 'full' | 'mr', file: File) => void;
@@ -34,6 +44,8 @@ export function SettingsDrawer({
   sources,
   fullState,
   mrState,
+  fullDuration,
+  mrDuration,
   currentTime,
   isPlaying,
   onSelectLocalFile,
@@ -43,11 +55,13 @@ export function SettingsDrawer({
   const mrInputRef = useRef<HTMLInputElement | null>(null);
   const [tapTimes, setTapTimes] = useState<number[]>([]);
   const [tapMsg, setTapMsg] = useState<string>('');
+  const [tapTarget, setTapTarget] = useState<'auto' | 'part1' | 'part2'>('auto');
 
   // 곡 전환 시 진행 중이던 탭 보정 즉시 초기화
   useEffect(() => {
     setTapTimes([]);
     setTapMsg('');
+    setTapTarget('auto');
   }, [song.id]);
 
   if (!open) return null;
@@ -57,10 +71,15 @@ export function SettingsDrawer({
   };
 
   const updateSync = (patch: Partial<SongSyncConfig>) => {
-    onUpdateSync({ ...sync, ...patch });
+    const draft: SongSyncConfig = { ...sync, ...patch };
+    // 수동 미세조정 시 기존 boundaries가 남아 값을 덮어쓰지 않도록 전 곡 구간 경계를 동기화
+    if (patch.boundaries === undefined && draft.boundaries !== null) {
+      draft.boundaries = buildPiecewiseBoundaries(draft);
+    }
+    onUpdateSync(draft);
   };
 
-  // 9-point Tap-Sync (linear regression over recorded playback timestamps)
+  // 9-point Tap-Sync (1차·2차 구간별 선형 회귀 + 전 곡 경계 보간)
   const handleTap = () => {
     if (!isPlaying) {
       setTapMsg('먼저 합주 재생을 시작한 뒤, 정간 박자에 맞춰 9번 탭해 주세요.');
@@ -73,34 +92,28 @@ export function SettingsDrawer({
       return;
     }
 
-    const n = next.length;
-    let sumX = 0;
-    let sumY = 0;
-    let sumXX = 0;
-    let sumXY = 0;
-    for (let i = 0; i < n; i++) {
-      sumX += i;
-      sumY += next[i];
-      sumXX += i * i;
-      sumXY += i * next[i];
+    const result = calibrateSyncFromTaps(next, sync, tapTarget);
+    if (result.ok && result.nextSync) {
+      onUpdateSync(result.nextSync);
     }
-    const denom = n * sumXX - sumX * sumX;
-    const slope = denom !== 0 ? (n * sumXY - sumX * sumY) / denom : sync.beatDur;
-    const intercept = (sumY - slope * sumX) / n;
-
-    if (slope >= 0.3 && slope <= 1.2) {
-      updateSync({
-        mainStart: Number(Math.max(0, intercept).toFixed(3)),
-        beatDur: Number(slope.toFixed(3)),
-      });
-      setTapMsg(
-        `보정 완료! 첫 음 ${Math.max(0, intercept).toFixed(2)}s · 1정간 ${slope.toFixed(3)}s`,
-      );
-    } else {
-      setTapMsg('탭 간격이 고르지 않아요. 다시 시도해 주세요.');
-    }
+    setTapMsg(result.message);
     setTapTimes([]);
   };
+
+  const hasInterludeSplit = sync.part2StartSobak !== undefined;
+  const part2Offset = sync.part2Offset ?? 0;
+  const firstNote = song.notes[0] ?? null;
+  const firstNotePitch = firstNote ? PITCHES[firstNote.p] : null;
+  const firstNoteTime = firstNote ? sobakToTime(firstNote.s, sync) : sync.mainStart;
+  const positionLabel = getCurrentPositionLabel(currentTime, song, sync);
+  const trackDiffText =
+    fullDuration !== null && mrDuration !== null
+      ? `Full ${fullDuration.toFixed(2)}s / MR ${mrDuration.toFixed(2)}s (차이 ${Math.abs(fullDuration - mrDuration).toFixed(2)}s)`
+      : fullDuration !== null
+        ? `Full ${fullDuration.toFixed(2)}s (MR 미연결)`
+        : mrDuration !== null
+          ? `MR ${mrDuration.toFixed(2)}s (Full 미연결)`
+          : `음원 미연결 (기본 ${song.totalDuration.toFixed(1)}s)`;
 
   const statusText = (state: TrackLoadState) => {
     if (state === 'ready') return { label: '연결됨', cls: 'text-[#1E664B]' };
@@ -113,7 +126,7 @@ export function SettingsDrawer({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-[#2E2A25]/35 flex justify-end"
+      className="fixed inset-0 z-50 bg-[#2E2A25]/18 flex justify-end"
       role="dialog"
       aria-modal="true"
       aria-label="선생님 설정"
@@ -204,6 +217,30 @@ export function SettingsDrawer({
                 단소 ON일 때 원본 합주 트랙 비중 (기본 100%, 낮추면 반주 강조)
               </span>
             </label>
+
+            <label className="flex flex-col gap-1.5 pt-2 border-t border-[#E6DACA]">
+              <div className="flex justify-between text-[13.5px] font-bold">
+                <span>반주(MR) 볼륨 보정 · {song.title}</span>
+                <span className="font-mono tabular-nums text-[#1E664B]">
+                  {Math.round((sync.mrGain ?? 1) * 100)}% (
+                  {(20 * Math.log10(Math.max(0.25, sync.mrGain ?? 1))).toFixed(1)} dB)
+                </span>
+              </div>
+              <input
+                type="range"
+                min={50}
+                max={130}
+                step={5}
+                value={Math.round((sync.mrGain ?? 1) * 100)}
+                onChange={(e) =>
+                  updateSync({ mrGain: Number((Number(e.target.value) / 100).toFixed(2)) })
+                }
+                className="hanji-slider w-full"
+              />
+              <span className="text-[12px] text-[#6E6355]">
+                AR↔MR 전환 시 반주 음량 밸런스를 곡별로 맞춥니다 (곡별 자동 저장)
+              </span>
+            </label>
           </section>
 
           {/* 화면 표시 옵션 */}
@@ -236,6 +273,65 @@ export function SettingsDrawer({
               />
               <span>정지 후 전주 건너뛰기 (바로 본곡 시작으로)</span>
             </label>
+          </section>
+
+          {/* 리듬·길이 일치도 · 피드백 옵션 */}
+          <section className="rounded-2xl bg-[#FAF5EA] border border-[#E3D7C3] p-4 flex flex-col gap-3">
+            <h3 className="font-display text-[16px] text-[#2E2A25]">리듬·길이 일치도 · 피드백</h3>
+
+            <label className="flex items-center gap-2.5 min-h-[36px] text-[14px] font-bold cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settings.showSyncScore}
+                onChange={(e) => update({ showSyncScore: e.target.checked })}
+                className="w-5 h-5 accent-[#2F8F6B] rounded"
+              />
+              <span>녹음 후 리듬·길이 일치도 표시</span>
+            </label>
+
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[13.5px] font-bold text-[#2E2A25]">판정 난이도</span>
+              <div className="inline-flex rounded-xl bg-[#F0E8D8] p-0.5 border border-[#DFD2BC]">
+                {(
+                  [
+                    { id: 'lenient', label: '관대 (±320ms)' },
+                    { id: 'normal', label: '보통 (±220ms)' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => update({ scoreDifficulty: opt.id })}
+                    className={`px-2.5 py-1.5 rounded-lg font-bold text-[12px] cursor-pointer transition-colors ${
+                      settings.scoreDifficulty === opt.id
+                        ? 'bg-[#FFFDF8] text-[#1E664B] shadow-xs'
+                        : 'text-[#6E6355]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-1 pt-1 border-t border-[#E6DACA]">
+              <label className="flex items-center gap-2.5 min-h-[36px] text-[13.5px] font-bold cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={settings.showRegisterBadge}
+                  onChange={(e) => update({ showRegisterBadge: e.target.checked })}
+                  className="w-5 h-5 accent-[#E8833A] rounded"
+                />
+                <span>음역 참고 배지 보기 (집 연습 · 이어폰 권장)</span>
+              </label>
+              <span className="text-[11.5px] text-[#6E6355] pl-7 leading-snug">
+                총점에 감점하지 않으며, 평취·역취(높은음) 표현만 참고 배지로 보여 줍니다.
+              </span>
+            </div>
+
+            <p className="rounded-xl bg-[#FFFDF8] border border-[#E6DACA] px-3 py-2 text-[11.5px] font-semibold text-[#5D5244] leading-relaxed">
+              정악 기준(중=仲 A♭4, 청황종=潢 E♭5 · 황종 黃=E♭4 기준) 표기 · 플라스틱 단소 및 기온에 따라 음정 편차가 있을 수 있음
+            </p>
           </section>
 
           {/* 리듬 바 싱크 보정 (곡별 저장) */}
@@ -279,7 +375,7 @@ export function SettingsDrawer({
                   type="range"
                   min={0}
                   max={Math.max(25000, Math.ceil((song.sync.mainStart + 6) * 1000))}
-                  step={10}
+                  step={5}
                   value={Math.round(sync.mainStart * 1000)}
                   onChange={(e) => updateSync({ mainStart: Number(e.target.value) / 1000 })}
                   className="hanji-slider flex-1"
@@ -307,11 +403,11 @@ export function SettingsDrawer({
                 <button
                   type="button"
                   onClick={() =>
-                    updateSync({ beatDur: Number(Math.max(0.35, sync.beatDur - 0.01).toFixed(3)) })
+                    updateSync({ beatDur: Number(Math.max(0.35, sync.beatDur - 0.005).toFixed(3)) })
                   }
-                  className="btn-3d-surface min-h-[36px] px-2.5 rounded-xl bg-[#FFFDF8] border border-[#D8CBB4] text-[12px] font-bold cursor-pointer"
+                  className="btn-3d-surface min-h-[36px] px-2 rounded-xl bg-[#FFFDF8] border border-[#D8CBB4] text-[11.5px] font-bold cursor-pointer"
                 >
-                  -0.01s
+                  -0.005s
                 </button>
                 <input
                   type="range"
@@ -325,16 +421,103 @@ export function SettingsDrawer({
                 <button
                   type="button"
                   onClick={() =>
-                    updateSync({ beatDur: Number(Math.min(1.2, sync.beatDur + 0.01).toFixed(3)) })
+                    updateSync({ beatDur: Number(Math.min(1.2, sync.beatDur + 0.005).toFixed(3)) })
                   }
-                  className="btn-3d-surface min-h-[36px] px-2.5 rounded-xl bg-[#FFFDF8] border border-[#D8CBB4] text-[12px] font-bold cursor-pointer"
+                  className="btn-3d-surface min-h-[36px] px-2 rounded-xl bg-[#FFFDF8] border border-[#D8CBB4] text-[11.5px] font-bold cursor-pointer"
                 >
-                  +0.01s
+                  +0.005s
                 </button>
               </div>
             </div>
 
-            <div className="pt-1 flex flex-col gap-1.5">
+            {hasInterludeSplit && (
+              <div className="flex flex-col gap-1.5 pt-1 border-t border-[#E6DACA]">
+                <div className="flex items-center justify-between text-[13.5px] font-bold">
+                  <span>2차 시작 보정 (간주 뒤)</span>
+                  <span className="font-mono tabular-nums text-[#B45614]">
+                    {part2Offset >= 0 ? '+' : ''}
+                    {part2Offset.toFixed(3)}s
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateSync({
+                        part2Offset: Number(Math.max(-2.5, part2Offset - 0.05).toFixed(3)),
+                      })
+                    }
+                    className="btn-3d-surface min-h-[36px] px-2.5 rounded-xl bg-[#FFFDF8] border border-[#D8CBB4] text-[12px] font-bold cursor-pointer"
+                  >
+                    -0.05s
+                  </button>
+                  <input
+                    type="range"
+                    min={-1500}
+                    max={1500}
+                    step={10}
+                    value={Math.round(Math.max(-1500, Math.min(1500, part2Offset * 1000)))}
+                    onChange={(e) => updateSync({ part2Offset: Number(e.target.value) / 1000 })}
+                    className="hanji-slider flex-1"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateSync({
+                        part2Offset: Number(Math.min(2.5, part2Offset + 0.05).toFixed(3)),
+                      })
+                    }
+                    className="btn-3d-surface min-h-[36px] px-2.5 rounded-xl bg-[#FFFDF8] border border-[#D8CBB4] text-[12px] font-bold cursor-pointer"
+                  >
+                    +0.05s
+                  </button>
+                </div>
+                <p className="text-[11.5px] text-[#6E6355]">
+                  {sync.part2LabelPrefix === '2절'
+                    ? '1절은 유지하고 간주 뒤 2절 시작 시점만 미세 정렬합니다.'
+                    : '1차(1~16마디)는 유지하고 간주 뒤 2차(17~32마디)만 미세 정렬합니다.'}
+                </p>
+              </div>
+            )}
+
+            <div className="pt-1 flex flex-col gap-2">
+              {hasInterludeSplit && (
+                <div className="flex items-center justify-between gap-1.5 text-[12px]">
+                  <span className="font-bold text-[#6E6355]">탭 보정 대상</span>
+                  <div className="inline-flex rounded-xl bg-[#F0E8D8] p-0.5 border border-[#DFD2BC]">
+                    {(
+                      [
+                        { id: 'auto', label: '자동' },
+                        {
+                          id: 'part1',
+                          label: sync.part2LabelPrefix === '2절' ? '1절(1마디~)' : '1차(1마디~)',
+                        },
+                        {
+                          id: 'part2',
+                          label: sync.part2LabelPrefix === '2절' ? '2절(간주 뒤)' : '2차(간주 뒤)',
+                        },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          setTapTarget(opt.id);
+                          setTapTimes([]);
+                        }}
+                        className={`px-2 py-1 rounded-lg font-bold text-[11.5px] cursor-pointer transition-colors ${
+                          tapTarget === opt.id
+                            ? 'bg-[#FFFDF8] text-[#2E2A25] shadow-xs'
+                            : 'text-[#6E6355]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div className="flex items-center gap-2">
                 <button
                   type="button"
@@ -357,6 +540,41 @@ export function SettingsDrawer({
                 )}
               </div>
               {tapMsg && <p className="text-[12px] font-bold text-[#6E4F12]">{tapMsg}</p>}
+            </div>
+
+            {/* 현재 곡 싱크 진단 */}
+            <div className="rounded-xl bg-[#FFFDF8] border border-[#E3D7C3] px-3 py-2.5 flex flex-col gap-1.5 text-[12px]">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-[#2E2A25]">현재 곡 싱크 진단</span>
+                {sync.boundaries && sync.boundaries.length > 1 && (
+                  <span className="text-[11px] font-bold text-[#1E664B]">
+                    구간 보간 활성 ({sync.boundaries.length - 1}박)
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center justify-between gap-2 text-[#6E6355]">
+                <span className="shrink-0">트랙 길이</span>
+                <span className="font-mono tabular-nums text-[11.5px] text-[#2E2A25] truncate">
+                  {trackDiffText}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2 text-[#6E6355]">
+                <span className="shrink-0">첫 음 도착</span>
+                <span className="font-mono tabular-nums font-bold text-[#B45614]">
+                  {firstNotePitch ? `${firstNotePitch.name}(${formatPitchHanjaPlain(firstNotePitch)}) · ` : ''}
+                  {firstNoteTime.toFixed(3)}s
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2 text-[#6E6355]">
+                <span className="shrink-0">현재 시각</span>
+                <span className="font-mono tabular-nums font-bold text-[#1E664B]">
+                  {currentTime.toFixed(3)}s
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2 text-[#6E6355]">
+                <span className="shrink-0">현재 위치</span>
+                <span className="font-bold text-[#2E2A25]">{positionLabel}</span>
+              </div>
             </div>
           </section>
 

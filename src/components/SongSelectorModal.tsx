@@ -1,5 +1,10 @@
-import { useEffect, useState } from 'react';
-import type { SongData } from '../data/songs';
+import { useEffect, useMemo, useState } from 'react';
+import { getMeasureUnit, type SongData } from '../data/songs';
+import {
+  analyzeSongDifficulty,
+  formatRecommendedSpeed,
+  getDifficultyTone,
+} from '../utils/difficulty';
 import { CheckIcon, CloseIcon, MusicNoteIcon } from './Icons';
 
 interface SongSelectorModalProps {
@@ -18,6 +23,14 @@ export function SongSelectorModal({
   onClose,
 }: SongSelectorModalProps) {
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  const difficultyBySongId = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof analyzeSongDifficulty>>();
+    for (const s of songs) {
+      map.set(s.id, analyzeSongDifficulty(s));
+    }
+    return map;
+  }, [songs]);
 
   useEffect(() => {
     if (!toastMsg) return;
@@ -53,7 +66,7 @@ export function SongSelectorModal({
                 연주할 곡 고르기
               </h2>
               <p className="text-[13px] font-bold text-[#6E6355]">
-                노래 카드를 눌러 합주곡을 바꿀 수 있어요 (총 4곡)
+                노래 카드를 눌러 합주곡을 바꿀 수 있어요 (총 {songs.length}곡)
               </p>
             </div>
           </div>
@@ -68,12 +81,14 @@ export function SongSelectorModal({
           </button>
         </div>
 
-        {/* 2×2 곡 카드 격자 (태블릿 가로 화면 최적화) */}
-        <div className="p-6 grid grid-cols-2 gap-4">
+        {/* 곡 카드 격자 (태블릿 가로 화면 최적화 · 5곡 이상 스크롤 지원) */}
+        <div className="p-5 grid grid-cols-2 gap-3.5 overflow-y-auto hanji-scroll">
           {songs.map((song) => {
             const isSelected = song.id === currentSongId;
             const isComingSoon = song.status === 'coming_soon';
             const isTenRange = song.rangeLabel === '10음';
+            const diff = difficultyBySongId.get(song.id) ?? analyzeSongDifficulty(song);
+            const tone = getDifficultyTone(diff.level);
 
             return (
               <button
@@ -86,7 +101,7 @@ export function SongSelectorModal({
                   }
                   onSelectSong(song);
                 }}
-                className={`relative text-left rounded-[22px] p-4 border-2 transition-all flex flex-col justify-between gap-3 min-h-[152px] cursor-pointer ${
+                className={`relative text-left rounded-[22px] p-4 border-2 transition-all flex flex-col justify-between gap-2.5 min-h-[152px] cursor-pointer ${
                   isSelected
                     ? 'bg-[#F0FAF5] border-[#2F8F6B] shadow-[0_5px_0_#A6D3C1]'
                     : isComingSoon
@@ -94,11 +109,11 @@ export function SongSelectorModal({
                       : 'bg-[#FFFDF8] border-[#E3D7C3] shadow-[0_5px_0_#E7DCC8] hover:bg-[#FAF4E8]'
                 }`}
               >
-                {/* 상단: 번호 배지 + 상태/음역 배지 */}
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
+                {/* 상단: 번호 + 난이도 배지 + 음역 배지 */}
+                <div className="flex items-center justify-between gap-1.5 flex-wrap">
+                  <div className="flex items-center gap-1.5 flex-wrap">
                     <span
-                      className={`w-8 h-8 rounded-full font-display text-[17px] inline-flex items-center justify-center border-2 shrink-0 ${
+                      className={`w-7.5 h-7.5 rounded-full font-display text-[16px] inline-flex items-center justify-center border-2 shrink-0 ${
                         isSelected
                           ? 'bg-[#2F8F6B] border-[#1E664B] text-white'
                           : isComingSoon
@@ -110,10 +125,16 @@ export function SongSelectorModal({
                     </span>
 
                     <span
-                      className={`px-2.5 py-0.5 rounded-full text-[12px] font-bold border ${
+                      className={`px-2 py-0.5 rounded-full text-[11.5px] font-bold border whitespace-nowrap ${tone.badgeClass}`}
+                    >
+                      {diff.starsText} {diff.label}
+                    </span>
+
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[11px] font-bold border whitespace-nowrap ${
                         isTenRange
-                          ? 'bg-[#FDF0E4] border-[#E8833A] text-[#B45614]'
-                          : 'bg-[#E4F3EC] border-[#2F8F6B] text-[#1E664B]'
+                          ? 'bg-[#FDF0E4]/75 border-[#E8833A]/60 text-[#B45614]'
+                          : 'bg-[#E4F3EC]/75 border-[#2F8F6B]/60 text-[#1E664B]'
                       }`}
                     >
                       {song.rangeLabel}
@@ -121,7 +142,7 @@ export function SongSelectorModal({
                   </div>
 
                   {isSelected && (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#2F8F6B] text-white text-[12px] font-bold whitespace-nowrap">
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#2F8F6B] text-white text-[11.5px] font-bold whitespace-nowrap">
                       <CheckIcon className="w-3.5 h-3.5" />
                       <span>선택됨</span>
                     </span>
@@ -134,27 +155,38 @@ export function SongSelectorModal({
                   )}
                 </div>
 
-                {/* 중단: 제목 + 부제 */}
+                {/* 중단: 제목 + 부제 + 핵심 이유 태그 */}
                 <div>
                   <h3
-                    className={`font-display text-[23px] leading-snug ${
+                    className={`font-display text-[22px] leading-snug ${
                       isComingSoon ? 'text-[#6E6355]' : 'text-[#2E2A25]'
                     }`}
                   >
                     {song.title}
                   </h3>
-                  <p className="text-[13px] font-bold text-[#6E6355] mt-0.5">{song.subtitle}</p>
+                  <p className="text-[12.5px] font-bold text-[#6E6355] mt-0.5">{song.subtitle}</p>
+                  <div className="flex items-center gap-1.5 flex-wrap mt-2">
+                    {diff.reasons.map((tag) => (
+                      <span
+                        key={tag}
+                        className="px-2 py-0.5 rounded-md bg-[#F4EDE0] border border-[#E2D6C0] text-[11px] font-bold text-[#5D5244] whitespace-nowrap"
+                      >
+                        {tag}
+                      </span>
+                    ))}
+                    <span className="px-2 py-0.5 rounded-md bg-[#FFFDF8] border border-[#DCD0BA] text-[11px] font-mono font-bold text-[#5D5244] whitespace-nowrap">
+                      추천 {formatRecommendedSpeed(diff.recommendedSpeed)}
+                    </span>
+                  </div>
                 </div>
 
                 {/* 하단: 장단 정보 */}
-                <div className="flex items-center justify-between pt-2 border-t border-[#E6DAC6] text-[12.5px] font-bold text-[#6E6355]">
+                <div className="flex items-center justify-between pt-2 border-t border-[#E6DAC6] text-[12px] font-bold text-[#6E6355]">
                   <span>{song.jangdanName}</span>
                   <span>
                     {song.sync.totalJangdans}
-                    {song.jangdanName.includes('박자') || song.sync.sobaksPerBeat >= 6
-                      ? '마디'
-                      : '장단'}{' '}
-                    · 기본 {song.defaultViewMode}음 화면
+                    {getMeasureUnit(song.jangdanName, song.sync)} · 기본 {song.defaultViewMode}음
+                    화면
                   </span>
                 </div>
               </button>

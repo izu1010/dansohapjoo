@@ -12,6 +12,12 @@ export interface DualAudioSources {
   isCustomMr: boolean;
 }
 
+export interface AudioLoopConfig {
+  enabled: boolean;
+  startSec: number;
+  endSec: number;
+}
+
 interface UseDualAudioEngineOptions {
   songId: string;
   defaultFullUrl: string;
@@ -22,8 +28,11 @@ interface UseDualAudioEngineOptions {
   masterVolume: number;
   /** 0~100 */
   guideMix: number;
+  /** 곡별 MR(반주) 볼륨 보정 배율 (기본 1.0) */
+  mrGain?: number;
   sectionBounds: { start: number; end: number };
   isAllSection?: boolean;
+  loopConfig?: AudioLoopConfig;
   onEnded?: () => void;
 }
 
@@ -53,8 +62,10 @@ export function useDualAudioEngine({
   speed,
   masterVolume,
   guideMix,
+  mrGain = 1.0,
   sectionBounds,
   isAllSection = false,
+  loopConfig,
   onEnded,
 }: UseDualAudioEngineOptions) {
   const [sources, setSources] = useState<DualAudioSources>({
@@ -68,9 +79,12 @@ export function useDualAudioEngine({
 
   const [fullState, setFullState] = useState<TrackLoadState>('loading');
   const [mrState, setMrState] = useState<TrackLoadState>('loading');
+  const [fullDuration, setFullDuration] = useState<number | null>(null);
+  const [mrDuration, setMrDuration] = useState<number | null>(null);
   const [duration, setDuration] = useState<number>(defaultDuration || AUDIO_INFO.totalDuration);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
+  const [loopIteration, setLoopIteration] = useState(0);
 
   const fullAudioRef = useRef<HTMLAudioElement | null>(null);
   const mrAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -81,13 +95,19 @@ export function useDualAudioEngine({
   const useFallbackVolumeRef = useRef(false);
 
   const rafRef = useRef<number | null>(null);
+  const realignTimer1Ref = useRef<number | null>(null);
+  const realignTimer2Ref = useRef<number | null>(null);
   const lastFrameRef = useRef<number>(0);
+  const lastLoopWrapMsRef = useRef<number>(0);
   const silentTimeRef = useRef<number>(0);
   const isPlayingRef = useRef(false);
   const durationRef = useRef<number>(defaultDuration || AUDIO_INFO.totalDuration);
   const sectionBoundsRef = useRef(sectionBounds);
+  const loopConfigRef = useRef<AudioLoopConfig | undefined>(loopConfig);
   const onEndedRef = useRef(onEnded);
   const customUrlsRef = useRef<{ full?: string; mr?: string }>({});
+  const fetchedBlobUrlsRef = useRef<{ full?: string; mr?: string }>({});
+  const playableMrUrlRef = useRef<string>(defaultMrUrl);
   const lastSongIdRef = useRef<string>(songId);
 
   useEffect(() => {
@@ -99,11 +119,19 @@ export function useDualAudioEngine({
   const dansoOnRef = useRef(dansoOn);
   const masterVolumeRef = useRef(masterVolume);
   const guideMixRef = useRef(guideMix);
+  const mrBalanceRef = useRef(mrGain);
   const speedRef = useRef(speed);
 
   useEffect(() => {
     sectionBoundsRef.current = sectionBounds;
   }, [sectionBounds]);
+
+  useEffect(() => {
+    loopConfigRef.current = loopConfig;
+    if (!loopConfig?.enabled) {
+      setLoopIteration(0);
+    }
+  }, [loopConfig]);
 
   useEffect(() => {
     onEndedRef.current = onEnded;
@@ -118,30 +146,32 @@ export function useDualAudioEngine({
     dansoOnRef.current = dansoOn;
     masterVolumeRef.current = masterVolume;
     guideMixRef.current = guideMix;
+    mrBalanceRef.current = mrGain;
     speedRef.current = speed;
-  }, [dansoOn, masterVolume, guideMix, speed]);
+  }, [dansoOn, masterVolume, guideMix, mrGain, speed]);
 
   const computeGains = useCallback(() => {
     const vol = Math.min(1, Math.max(0, masterVolumeRef.current));
     const mix = Math.min(1, Math.max(0, guideMixRef.current / 100));
+    const mrBalance = Math.min(1.4, Math.max(0.25, mrBalanceRef.current));
     const fullReady = fullStateRef.current === 'ready';
     const mrReady = mrStateRef.current === 'ready';
 
     if (!dansoOnRef.current) {
       return {
         full: 0,
-        mr: mrReady ? vol : 0,
+        mr: mrReady ? vol * mrBalance : 0,
       };
     }
 
     if (fullReady && mrReady) {
       return {
         full: vol * mix,
-        mr: vol * (1 - mix),
+        mr: vol * (1 - mix) * mrBalance,
       };
     }
     if (fullReady) return { full: vol, mr: 0 };
-    if (mrReady) return { full: 0, mr: vol };
+    if (mrReady) return { full: 0, mr: vol * mrBalance };
     return { full: 0, mr: 0 };
   }, []);
 
@@ -169,8 +199,8 @@ export function useDualAudioEngine({
         if (fullEl) fullEl.volume = 1;
         if (mrEl) mrEl.volume = 1;
       } else {
-        if (fullEl) fullEl.volume = gains.full;
-        if (mrEl) mrEl.volume = gains.mr;
+        if (fullEl) fullEl.volume = Math.min(1, Math.max(0, gains.full));
+        if (mrEl) mrEl.volume = Math.min(1, Math.max(0, gains.mr));
       }
     },
     [computeGains],
@@ -224,16 +254,115 @@ export function useDualAudioEngine({
     }
   }, [applyMix, computeGains]);
 
+  const clearRealignTimers = useCallback(() => {
+    if (realignTimer1Ref.current !== null) {
+      window.clearTimeout(realignTimer1Ref.current);
+      realignTimer1Ref.current = null;
+    }
+    if (realignTimer2Ref.current !== null) {
+      window.clearTimeout(realignTimer2Ref.current);
+      realignTimer2Ref.current = null;
+    }
+  }, []);
+
+  const realignDualTracks = useCallback((thresholdSec = 0.015) => {
+    const fullEl = fullAudioRef.current;
+    const mrEl = mrAudioRef.current;
+    if (!fullEl || !mrEl) return;
+    if (fullStateRef.current !== 'ready' || mrStateRef.current !== 'ready') return;
+    // 어느 한 트랙이라도 버퍼링(readyState < 3) 또는 seeking 중이면 강제 보정 건너뜀 (끊김 방지)
+    if (fullEl.readyState < 3 || mrEl.readyState < 3 || fullEl.seeking || mrEl.seeking) return;
+    const target = fullEl.currentTime;
+    if (!Number.isFinite(target)) return;
+    const mrDur = Number.isFinite(mrEl.duration) && mrEl.duration > 0 ? mrEl.duration : Infinity;
+    const safeTarget = Math.max(0, Math.min(mrDur - 0.02, target));
+    if (Math.abs(mrEl.currentTime - safeTarget) > thresholdSec) {
+      mrEl.currentTime = safeTarget;
+    }
+  }, []);
+
+  const scheduleDualRealign = useCallback(() => {
+    clearRealignTimers();
+    realignDualTracks(0.012);
+    realignTimer1Ref.current = window.setTimeout(() => {
+      realignTimer1Ref.current = null;
+      if (isPlayingRef.current) {
+        realignDualTracks(0.015);
+      }
+    }, 85);
+    realignTimer2Ref.current = window.setTimeout(() => {
+      realignTimer2Ref.current = null;
+      if (isPlayingRef.current) {
+        realignDualTracks(0.02);
+      }
+    }, 220);
+  }, [clearRealignTimers, realignDualTracks]);
+
+  /** A-B 루프 끝(B) 도달 시 끊김·클릭 최소화하며 두 트랙을 A로 동시 점프 */
+  const wrapToLoopStart = useCallback(
+    (targetStart: number) => {
+      const nowMs = performance.now();
+      if (nowMs - lastLoopWrapMsRef.current < 110) return;
+      lastLoopWrapMsRef.current = nowMs;
+
+      const maxDur = durationRef.current || defaultDuration || AUDIO_INFO.totalDuration;
+      const safeStart = Math.max(0, Math.min(maxDur - 0.15, targetStart));
+
+      // Web Audio GainNode 연결 시 18ms 초단기 페이드 dip으로 경계 클릭음 최소화
+      if (
+        !useFallbackVolumeRef.current &&
+        audioCtxRef.current &&
+        fullGainRef.current &&
+        mrGainRef.current
+      ) {
+        const ctx = audioCtxRef.current;
+        const gains = computeGains();
+        const now = ctx.currentTime;
+        fullGainRef.current.gain.cancelScheduledValues(now);
+        mrGainRef.current.gain.cancelScheduledValues(now);
+        fullGainRef.current.gain.setValueAtTime(fullGainRef.current.gain.value, now);
+        mrGainRef.current.gain.setValueAtTime(mrGainRef.current.gain.value, now);
+        fullGainRef.current.gain.linearRampToValueAtTime(gains.full * 0.18, now + 0.012);
+        mrGainRef.current.gain.linearRampToValueAtTime(gains.mr * 0.18, now + 0.012);
+        fullGainRef.current.gain.linearRampToValueAtTime(gains.full, now + 0.042);
+        mrGainRef.current.gain.linearRampToValueAtTime(gains.mr, now + 0.042);
+      }
+
+      silentTimeRef.current = safeStart;
+      setCurrentTime(safeStart);
+      setLoopIteration((n) => n + 1);
+
+      const fullEl = fullAudioRef.current;
+      const mrEl = mrAudioRef.current;
+      const fullReady = fullStateRef.current === 'ready';
+      const mrReady = mrStateRef.current === 'ready';
+
+      if (fullEl && fullReady) {
+        fullEl.currentTime = safeStart;
+        if (fullEl.paused && isPlayingRef.current) void fullEl.play().catch(() => {});
+      }
+      if (mrEl && mrReady) {
+        mrEl.currentTime = safeStart;
+        if (mrEl.paused && isPlayingRef.current) void mrEl.play().catch(() => {});
+      }
+      if (fullReady && mrReady && isPlayingRef.current) {
+        scheduleDualRealign();
+      }
+    },
+    [computeGains, defaultDuration, scheduleDualRealign],
+  );
+
   const pauseInternal = useCallback(() => {
     isPlayingRef.current = false;
     setIsPlaying(false);
+    clearRealignTimers();
     if (rafRef.current !== null) {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
     }
     fullAudioRef.current?.pause();
     mrAudioRef.current?.pause();
-  }, []);
+  }, [clearRealignTimers]);
 
   // Create persistent audio elements once
   useEffect(() => {
@@ -250,6 +379,7 @@ export function useDualAudioEngine({
     mrAudioRef.current = mrEl;
 
     return () => {
+      clearRealignTimers();
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
       fullEl.pause();
       mrEl.pause();
@@ -260,8 +390,16 @@ export function useDualAudioEngine({
       }
       if (customUrlsRef.current.full) URL.revokeObjectURL(customUrlsRef.current.full);
       if (customUrlsRef.current.mr) URL.revokeObjectURL(customUrlsRef.current.mr);
+      if (fetchedBlobUrlsRef.current.full) {
+        URL.revokeObjectURL(fetchedBlobUrlsRef.current.full);
+        fetchedBlobUrlsRef.current.full = undefined;
+      }
+      if (fetchedBlobUrlsRef.current.mr) {
+        URL.revokeObjectURL(fetchedBlobUrlsRef.current.mr);
+        fetchedBlobUrlsRef.current.mr = undefined;
+      }
     };
-  }, []);
+  }, [clearRealignTimers]);
 
   // Reset playback, custom blob URLs, position, and source URLs cleanly when switching songs
   useEffect(() => {
@@ -292,15 +430,21 @@ export function useDualAudioEngine({
     });
   }, [songId, defaultFullUrl, defaultMrUrl, defaultDuration, pauseInternal]);
 
-  // Load sources whenever URL changes
+  // Load sources whenever URL changes (fetch → Blob → ObjectURL 메모리 캐시로 재생 중 버퍼링 끊김 방지)
   useEffect(() => {
     const fullEl = fullAudioRef.current;
     const mrEl = mrAudioRef.current;
     if (!fullEl || !mrEl) return;
 
     let cancelled = false;
+    const controller = new AbortController();
+    const localBlobUrls: { full?: string; mr?: string } = {};
+
     setFullState('loading');
     setMrState('loading');
+    setFullDuration(null);
+    setMrDuration(null);
+    playableMrUrlRef.current = sources.mrUrl;
 
     const updateCombinedDuration = () => {
       if (cancelled) return;
@@ -308,6 +452,8 @@ export function useDualAudioEngine({
         Number.isFinite(fullEl.duration) && fullEl.duration > 1 ? fullEl.duration : null;
       const mDur =
         Number.isFinite(mrEl.duration) && mrEl.duration > 1 ? mrEl.duration : null;
+      setFullDuration(fDur);
+      setMrDuration(mDur);
       if (fDur !== null && mDur !== null) {
         const minDur = Math.min(fDur, mDur);
         durationRef.current = minDur;
@@ -343,6 +489,11 @@ export function useDualAudioEngine({
     };
     const handleTrackEnded = () => {
       if (cancelled || !isPlayingRef.current) return;
+      const loop = loopConfigRef.current;
+      if (loop && loop.enabled && loop.endSec - loop.startSec >= 0.35) {
+        wrapToLoopStart(loop.startSec);
+        return;
+      }
       const endPos = Math.min(
         durationRef.current || defaultDuration || AUDIO_INFO.totalDuration,
         silentTimeRef.current || durationRef.current,
@@ -353,45 +504,113 @@ export function useDualAudioEngine({
       onEndedRef.current?.();
     };
 
-    fullEl.addEventListener('canplaythrough', handleFullReady, { once: true });
-    fullEl.addEventListener('loadedmetadata', handleFullReady, { once: true });
+    // 고배속(1.25×~2.0×)에서도 루프 경계를 놓치지 않도록 timeupdate 보조 감시
+    const handleTimeUpdateLoopGuard = () => {
+      if (cancelled || !isPlayingRef.current) return;
+      const loop = loopConfigRef.current;
+      if (!loop || !loop.enabled || loop.endSec - loop.startSec < 0.35) return;
+      const master = fullStateRef.current === 'ready' ? fullEl : mrEl;
+      if (!master) return;
+      const tol = Math.max(0.03, 0.025 * speedRef.current);
+      if (master.currentTime >= loop.endSec - tol) {
+        wrapToLoopStart(loop.startSec);
+      }
+    };
+
+    // waiting/stalled 이벤트는 일시 버퍼링이므로 오류 상태로 전환하지 않고,
+    // canplay/canplaythrough/loadedmetadata에서 정상 ready 상태를 유지합니다.
+    fullEl.addEventListener('canplay', handleFullReady);
+    fullEl.addEventListener('canplaythrough', handleFullReady);
+    fullEl.addEventListener('loadedmetadata', handleFullReady);
     fullEl.addEventListener('durationchange', updateCombinedDuration);
-    fullEl.addEventListener('error', handleFullError, { once: true });
+    fullEl.addEventListener('error', handleFullError);
     fullEl.addEventListener('ended', handleTrackEnded);
+    fullEl.addEventListener('timeupdate', handleTimeUpdateLoopGuard);
 
-    mrEl.addEventListener('canplaythrough', handleMrReady, { once: true });
-    mrEl.addEventListener('loadedmetadata', handleMrReady, { once: true });
+    mrEl.addEventListener('canplay', handleMrReady);
+    mrEl.addEventListener('canplaythrough', handleMrReady);
+    mrEl.addEventListener('loadedmetadata', handleMrReady);
     mrEl.addEventListener('durationchange', updateCombinedDuration);
-    mrEl.addEventListener('error', handleMrError, { once: true });
+    mrEl.addEventListener('error', handleMrError);
     mrEl.addEventListener('ended', handleTrackEnded);
+    mrEl.addEventListener('timeupdate', handleTimeUpdateLoopGuard);
 
-    fullEl.src = sources.fullUrl;
-    mrEl.src = sources.mrUrl;
-    applyPreservesPitch(fullEl);
-    applyPreservesPitch(mrEl);
-    fullEl.playbackRate = speedRef.current;
-    mrEl.playbackRate = speedRef.current;
-    fullEl.load();
-    mrEl.load();
+    const resolvePlayableUrl = async (url: string, track: 'full' | 'mr'): Promise<string> => {
+      if (!url || url.startsWith('blob:') || url.startsWith('data:')) {
+        return url;
+      }
+      try {
+        const response = await fetch(url, { signal: controller.signal });
+        if (!response.ok) {
+          return url;
+        }
+        const contentType = response.headers.get('content-type') || '';
+        // Vite dev 서버 등에서 존재하지 않는 경로에 HTML 폴백을 돌려주는 경우 직접 URL로 폴백
+        if (contentType.includes('text/html')) {
+          return url;
+        }
+        const blob = await response.blob();
+        if (cancelled) return url;
+        if (blob.size < 256) return url;
+        const blobUrl = URL.createObjectURL(blob);
+        localBlobUrls[track] = blobUrl;
+        fetchedBlobUrlsRef.current[track] = blobUrl;
+        return blobUrl;
+      } catch {
+        return url;
+      }
+    };
+
+    const loadTrack = async (track: 'full' | 'mr', rawUrl: string, el: HTMLAudioElement) => {
+      const resolvedUrl = await resolvePlayableUrl(rawUrl, track);
+      if (cancelled) return;
+      if (track === 'mr') {
+        playableMrUrlRef.current = resolvedUrl;
+      }
+      el.src = resolvedUrl;
+      applyPreservesPitch(el);
+      el.playbackRate = speedRef.current;
+      el.load();
+    };
+
+    void loadTrack('full', sources.fullUrl, fullEl);
+    void loadTrack('mr', sources.mrUrl, mrEl);
 
     return () => {
       cancelled = true;
+      controller.abort();
+      fullEl.removeEventListener('canplay', handleFullReady);
       fullEl.removeEventListener('canplaythrough', handleFullReady);
       fullEl.removeEventListener('loadedmetadata', handleFullReady);
       fullEl.removeEventListener('durationchange', updateCombinedDuration);
       fullEl.removeEventListener('error', handleFullError);
       fullEl.removeEventListener('ended', handleTrackEnded);
+      fullEl.removeEventListener('timeupdate', handleTimeUpdateLoopGuard);
+      mrEl.removeEventListener('canplay', handleMrReady);
       mrEl.removeEventListener('canplaythrough', handleMrReady);
       mrEl.removeEventListener('loadedmetadata', handleMrReady);
       mrEl.removeEventListener('durationchange', updateCombinedDuration);
       mrEl.removeEventListener('error', handleMrError);
       mrEl.removeEventListener('ended', handleTrackEnded);
+      mrEl.removeEventListener('timeupdate', handleTimeUpdateLoopGuard);
+      if (localBlobUrls.full) {
+        URL.revokeObjectURL(localBlobUrls.full);
+        if (fetchedBlobUrlsRef.current.full === localBlobUrls.full) {
+          fetchedBlobUrlsRef.current.full = undefined;
+        }
+      }
+      if (localBlobUrls.mr) {
+        URL.revokeObjectURL(localBlobUrls.mr);
+        if (fetchedBlobUrlsRef.current.mr === localBlobUrls.mr) {
+          fetchedBlobUrlsRef.current.mr = undefined;
+        }
+      }
     };
-  }, [defaultDuration, pauseInternal, sources.fullUrl, sources.mrUrl]);
+  }, [defaultDuration, pauseInternal, sources.fullUrl, sources.mrUrl, wrapToLoopStart]);
 
   useEffect(() => {
     applyMix(false);
-  }, [dansoOn, masterVolume, guideMix, fullState, mrState, applyMix]);
+  }, [dansoOn, masterVolume, guideMix, mrGain, fullState, mrState, applyMix]);
 
   useEffect(() => {
     const fullEl = fullAudioRef.current;
@@ -404,7 +623,10 @@ export function useDualAudioEngine({
       applyPreservesPitch(mrEl);
       mrEl.playbackRate = speed;
     }
-  }, [speed]);
+    if (isPlayingRef.current && fullStateRef.current === 'ready' && mrStateRef.current === 'ready') {
+      scheduleDualRealign();
+    }
+  }, [scheduleDualRealign, speed]);
 
   const syncFrame = useCallback(
     (nowMs: number) => {
@@ -423,10 +645,19 @@ export function useDualAudioEngine({
         t = master.currentTime;
         silentTimeRef.current = t;
 
-        if (fullReady && mrReady) {
+        if (
+          fullReady &&
+          mrReady &&
+          fullEl.readyState >= 3 &&
+          mrEl.readyState >= 3 &&
+          !fullEl.seeking &&
+          !mrEl.seeking
+        ) {
+          const driftThreshold = speedRef.current > 1.0 ? 0.025 : 0.028;
           const drift = Math.abs(fullEl.currentTime - mrEl.currentTime);
-          if (drift > 0.035) {
-            mrEl.currentTime = fullEl.currentTime;
+          if (drift > driftThreshold) {
+            const mrDur = Number.isFinite(mrEl.duration) && mrEl.duration > 0 ? mrEl.duration : Infinity;
+            mrEl.currentTime = Math.max(0, Math.min(mrDur - 0.02, fullEl.currentTime));
           }
         }
       } else {
@@ -439,23 +670,39 @@ export function useDualAudioEngine({
 
       const bounds = sectionBoundsRef.current;
       const maxDur = durationRef.current || duration || defaultDuration || AUDIO_INFO.totalDuration;
-      const endPoint = isAllSection ? maxDur : Math.min(bounds.end, maxDur);
-      const trackFinished =
-        (fullReady && fullEl !== null && fullEl.ended) ||
-        (mrReady && mrEl !== null && mrEl.ended);
+      const loop = loopConfigRef.current;
+      const loopActive = Boolean(loop && loop.enabled && loop.endSec - loop.startSec >= 0.35);
 
-      if (trackFinished || t >= endPoint - 0.01) {
-        silentTimeRef.current = endPoint;
-        setCurrentTime(endPoint);
-        pauseInternal();
-        onEndedRef.current?.();
-        return;
+      if (loopActive && loop) {
+        const loopTol = Math.max(0.03, 0.025 * speedRef.current);
+        const clampedEnd = Math.min(loop.endSec, maxDur);
+        const trackFinished =
+          (fullReady && fullEl !== null && fullEl.ended) ||
+          (mrReady && mrEl !== null && mrEl.ended);
+        if (trackFinished || t >= clampedEnd - loopTol) {
+          wrapToLoopStart(loop.startSec);
+          rafRef.current = requestAnimationFrame(syncFrame);
+          return;
+        }
+      } else {
+        const endPoint = isAllSection ? maxDur : Math.min(bounds.end, maxDur);
+        const trackFinished =
+          (fullReady && fullEl !== null && fullEl.ended) ||
+          (mrReady && mrEl !== null && mrEl.ended);
+
+        if (trackFinished || t >= endPoint - 0.01) {
+          silentTimeRef.current = endPoint;
+          setCurrentTime(endPoint);
+          pauseInternal();
+          onEndedRef.current?.();
+          return;
+        }
       }
 
       setCurrentTime(t);
       rafRef.current = requestAnimationFrame(syncFrame);
     },
-    [defaultDuration, duration, isAllSection, pauseInternal],
+    [defaultDuration, duration, isAllSection, pauseInternal, wrapToLoopStart],
   );
 
   const seek = useCallback(
@@ -466,14 +713,27 @@ export function useDualAudioEngine({
       );
       silentTimeRef.current = clamped;
       setCurrentTime(clamped);
-      if (fullAudioRef.current && fullStateRef.current === 'ready') {
-        fullAudioRef.current.currentTime = clamped;
+      setLoopIteration(0);
+      const fullEl = fullAudioRef.current;
+      const mrEl = mrAudioRef.current;
+      const fullReady = fullStateRef.current === 'ready';
+      const mrReady = mrStateRef.current === 'ready';
+
+      if (fullEl && fullReady) {
+        fullEl.currentTime = clamped;
       }
-      if (mrAudioRef.current && mrStateRef.current === 'ready') {
-        mrAudioRef.current.currentTime = clamped;
+      if (mrEl && mrReady) {
+        mrEl.currentTime = clamped;
+      }
+
+      // 재생 중 구간 점프(전주/본곡/1차/2차) 시 MP3+WAV 포맷 간 지연 차이를 즉시·재정렬
+      if (isPlayingRef.current && fullReady && mrReady && fullEl && mrEl) {
+        if (fullEl.paused) void fullEl.play().catch(() => {});
+        if (mrEl.paused) void mrEl.play().catch(() => {});
+        scheduleDualRealign();
       }
     },
-    [defaultDuration, duration],
+    [defaultDuration, duration, scheduleDualRealign],
   );
 
   const play = useCallback(
@@ -482,13 +742,21 @@ export function useDualAudioEngine({
       applyMix(true);
 
       const bounds = sectionBoundsRef.current;
+      const loop = loopConfigRef.current;
+      const loopActive = Boolean(loop && loop.enabled && loop.endSec - loop.startSec >= 0.35);
+
       let target = startAt !== undefined ? startAt : silentTimeRef.current;
-      if (target >= bounds.end - 0.05 || target < bounds.start - 0.05) {
+      if (loopActive && loop) {
+        if (target >= loop.endSec - 0.05 || target < loop.startSec - 0.05) {
+          target = loop.startSec;
+        }
+      } else if (target >= bounds.end - 0.05 || target < bounds.start - 0.05) {
         target = bounds.start;
       }
 
       silentTimeRef.current = target;
       setCurrentTime(target);
+      setLoopIteration(0);
 
       const fullEl = fullAudioRef.current;
       const mrEl = mrAudioRef.current;
@@ -519,11 +787,17 @@ export function useDualAudioEngine({
 
       isPlayingRef.current = true;
       setIsPlaying(true);
+
+      // MP3 + WAV처럼 포맷이 다른 듀얼 트랙의 초기 디코딩 시작 지연 오차를 즉시 + 지연 재정렬
+      if (fullReady && mrReady) {
+        scheduleDualRealign();
+      }
+
       lastFrameRef.current = performance.now();
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
       rafRef.current = requestAnimationFrame(syncFrame);
     },
-    [applyMix, ensureAudioGraph, syncFrame],
+    [applyMix, ensureAudioGraph, scheduleDualRealign, syncFrame],
   );
 
   const pause = useCallback(() => {
@@ -590,19 +864,22 @@ export function useDualAudioEngine({
     sources,
     fullState,
     mrState,
+    fullDuration,
+    mrDuration,
     hasBothTracks,
     hasAnyTrack,
     isMissingAudio,
     duration,
     isPlaying,
     currentTime,
+    loopIteration,
     play,
     pause,
     stop,
     seek,
     setLocalFile,
     restoreDefaultPath,
-    getMrUrl: () => sources.mrUrl,
+    getMrUrl: () => playableMrUrlRef.current || sources.mrUrl,
     isMrReady: () => mrStateRef.current === 'ready',
     getCurrentTimeRef: () => silentTimeRef.current,
   };

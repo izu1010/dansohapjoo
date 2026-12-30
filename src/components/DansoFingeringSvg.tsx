@@ -7,8 +7,10 @@ interface DansoFingeringSvgProps {
 }
 
 /**
- * 대나무 모양 단소 5공 운지법 SVG
- * 뒤 제1공은 점선 테두리로 구분해 앞 제2~5공과 한눈에 구분됩니다.
+ * 대나무 모양 단소 5공 운지법 SVG (국악 관악기 전공 검수 기준)
+ * - 뒤1(왼손 엄지): 단소 뒷면·앞2보다 약간 위에 위치함을 측면 점선 원과 지시선으로 표현
+ * - 앞2(왼손 검지), 앞3(왼손 중지), 앞4(오른손 중지 · 교재에 따라 검지 가능)
+ * - 앞5: 일반 지공과 구분해 연한 점선 원 + '상시 개방(보조 지공)'으로 표기
  */
 export function DansoFingeringSvg({
   holes,
@@ -22,109 +24,202 @@ export function DansoFingeringSvg({
 
   const dimensions =
     size === 'compact'
-      ? { w: 112, h: 162 }
+      ? { w: 168, h: 174 }
       : size === 'large'
-        ? { w: 158, h: 218 }
-        : { w: 128, h: 184 };
+        ? { w: 206, h: 224 }
+        : { w: 184, h: 196 };
 
-  const holeRows: Array<{ y: number; idx: number; label: string; isBack: boolean }> = [
-    { y: 50, idx: 0, label: '뒤1', isBack: true },
-    { y: 86, idx: 1, label: '앞2', isBack: false },
-    { y: 118, idx: 2, label: '앞3', isBack: false },
-    { y: 150, idx: 3, label: '앞4', isBack: false },
-    { y: 182, idx: 4, label: '앞5', isBack: false },
+  const backClosed = holes[0];
+  const frontRows: Array<{
+    y: number;
+    idx: number;
+    holeLabel: string;
+    fingerLabel: string;
+    tooltip?: string;
+    isAux?: boolean;
+  }> = [
+    { y: 84, idx: 1, holeLabel: '앞2', fingerLabel: '왼검지' },
+    { y: 116, idx: 2, holeLabel: '앞3', fingerLabel: '왼중지' },
+    {
+      y: 148,
+      idx: 3,
+      holeLabel: '앞4',
+      fingerLabel: '오른중지*',
+      tooltip: '교재·지도서에 따라 오른손 검지 사용 가능',
+    },
+    {
+      y: 182,
+      idx: 4,
+      holeLabel: '앞5',
+      fingerLabel: '상시 개방(보조)',
+      tooltip: '기본 연주에서 막지 않는 상시 개방 보조 지공',
+      isAux: true,
+    },
   ];
 
   return (
     <svg
       width={dimensions.w}
       height={dimensions.h}
-      viewBox="0 0 132 208"
+      viewBox="0 0 186 210"
       fill="none"
       role="img"
-      aria-label={`단소 운지 그림: 뒤1 ${holes[0] ? '막기' : '열기'}, 앞2 ${holes[1] ? '막기' : '열기'}, 앞3 ${holes[2] ? '막기' : '열기'}, 앞4 ${holes[3] ? '막기' : '열기'}, 앞5 ${holes[4] ? '막기' : '열기'}`}
+      aria-label={`단소 운지 그림: 뒤1 왼손 엄지 ${holes[0] ? '막기' : '열기'}, 앞2 왼손 검지 ${holes[1] ? '막기' : '열기'}, 앞3 왼손 중지 ${holes[2] ? '막기' : '열기'}, 앞4 오른손 중지 ${holes[3] ? '막기' : '열기'}, 앞5 상시 개방 보조 지공`}
     >
       {/* 대나무 몸통 */}
       <rect
-        x="48"
+        x="68"
         y="12"
-        width="36"
-        height="188"
+        width="34"
+        height="190"
         rx="12"
         fill="#F2E4C8"
         stroke="#BFA377"
-        strokeWidth="2.5"
+        strokeWidth="2.4"
       />
       {/* 은은한 대나무 결 하이라이트 */}
-      <rect x="54" y="18" width="6" height="176" rx="3" fill="#FFF9EC" opacity="0.7" />
+      <rect x="74" y="18" width="5.5" height="178" rx="2.8" fill="#FFF9EC" opacity="0.7" />
       {/* 취구(부는 곳) */}
-      <path d="M56 12 H76 V20 C76 24 71.5 27 66 27 C60.5 27 56 24 56 20 Z" fill="#C9B08A" stroke="#9B7F57" strokeWidth="1.8" />
-      {/* 대나무 마디 */}
-      <path d="M46 69 H86" stroke="#BFA377" strokeWidth="3.2" strokeLinecap="round" />
-      <path d="M46 135 H86" stroke="#BFA377" strokeWidth="3.2" strokeLinecap="round" />
-      {/* 뒷구멍 안내 영역 점선 박스 */}
-      <rect
-        x="41"
-        y="34"
-        width="50"
-        height="30"
-        rx="9"
-        stroke="#9A886D"
-        strokeWidth="1.5"
-        strokeDasharray="4 3"
-        fill="rgba(255,253,248,0.45)"
+      <path
+        d="M75 12 H95 V20 C95 24 90.5 27 85 27 C79.5 27 75 24 75 20 Z"
+        fill="#C9B08A"
+        stroke="#9B7F57"
+        strokeWidth="1.7"
       />
+      {/* 대나무 마디 */}
+      <path d="M66 67 H104" stroke="#BFA377" strokeWidth="3" strokeLinecap="round" />
+      <path d="M66 133 H104" stroke="#BFA377" strokeWidth="3" strokeLinecap="round" />
 
-      {holeRows.map((row) => {
-        const closed = holes[row.idx];
+      {/* 뒤1 (왼손 엄지): 단소 뒷면·앞2보다 약간 위에 위치함을 측면 점선 원과 지시선으로 표현 */}
+      <g>
+        <title>뒤 제1공 · 왼손 엄지 (단소 뒷면, 앞2보다 약간 위)</title>
+        {/* 뒷면 위치 표시 (몸통 내부 은은한 점선 원) */}
+        <circle
+          cx="85"
+          cy="52"
+          r="7.5"
+          fill="rgba(255,253,248,0.38)"
+          stroke="#9B8669"
+          strokeWidth="1.3"
+          strokeDasharray="2.5 2"
+        />
+        {/* 측면 점선 원과 몸통 뒷면을 잇는 지시선 */}
+        <line
+          x1="48"
+          y1="52"
+          x2="77"
+          y2="52"
+          stroke="#8F7B5E"
+          strokeWidth="1.5"
+          strokeDasharray="3 2.5"
+        />
+        <circle cx="77" cy="52" r="2" fill="#8F7B5E" />
+
+        {/* 측면 점선 외곽 + 실제 막기/열기 상태 원 */}
+        <circle
+          cx="36"
+          cy="52"
+          r="12.5"
+          stroke="#8F7D62"
+          strokeWidth="1.4"
+          strokeDasharray="3 2.2"
+          fill="rgba(255,253,248,0.75)"
+        />
+        <circle
+          cx="36"
+          cy="52"
+          r="8.8"
+          fill={backClosed ? closedFill : openFill}
+          stroke={backClosed ? closedColor : '#8A785F'}
+          strokeWidth="2"
+          strokeDasharray={!backClosed ? '3 2' : undefined}
+        />
+        {backClosed && <circle cx="33.5" cy="49.5" r="2" fill="rgba(255,255,255,0.45)" />}
+
+        {showLabels && (
+          <>
+            <text
+              x="36"
+              y="32"
+              textAnchor="middle"
+              fill="#6E5D46"
+              fontSize="10"
+              fontWeight="800"
+              fontFamily="NanumSquareRound, Gowun Dodum, sans-serif"
+            >
+              뒤1(뒷면)
+            </text>
+            <text
+              x="110"
+              y="55.5"
+              textAnchor="start"
+              fill={backClosed ? closedColor : '#7E7261'}
+              fontSize="10.8"
+              fontWeight="700"
+              fontFamily="NanumSquareRound, Gowun Dodum, sans-serif"
+            >
+              왼엄지 · {backClosed ? '막기' : '열기'}
+            </text>
+          </>
+        )}
+      </g>
+
+      {/* 앞2 ~ 앞5 지공 */}
+      {frontRows.map((row) => {
+        const closed = row.isAux ? false : holes[row.idx];
         return (
           <g key={row.idx}>
-            {row.isBack && (
+            {row.tooltip && <title>{row.tooltip}</title>}
+            {row.isAux ? (
+              /* 앞5: 연한 점선 원(상시 개방 보조 지공) */
               <circle
-                cx="66"
+                cx="85"
                 cy={row.y}
-                r="13.5"
-                stroke="#8F7D62"
-                strokeWidth="1.5"
+                r="8.2"
+                fill="rgba(255,253,248,0.68)"
+                stroke="#B6A68D"
+                strokeWidth="1.6"
                 strokeDasharray="3 2.5"
-                fill="none"
               />
+            ) : (
+              <>
+                <circle
+                  cx="85"
+                  cy={row.y}
+                  r="9.4"
+                  fill={closed ? closedFill : openFill}
+                  stroke={closed ? closedColor : '#8A785F'}
+                  strokeWidth="2.2"
+                />
+                {closed && (
+                  <circle cx="82.5" cy={row.y - 2.8} r="2.1" fill="rgba(255,255,255,0.42)" />
+                )}
+              </>
             )}
-            <circle
-              cx="66"
-              cy={row.y}
-              r={row.idx === 4 ? 8.5 : 9.8}
-              fill={closed ? closedFill : openFill}
-              stroke={closed ? closedColor : row.idx === 4 ? '#B6A78F' : '#8A785F'}
-              strokeWidth={row.isBack ? 2 : 2.3}
-              strokeDasharray={row.isBack && !closed ? '3 2' : undefined}
-            />
-            {closed && (
-              <circle cx="63" cy={row.y - 3} r="2.2" fill="rgba(255,255,255,0.4)" />
-            )}
+
             {showLabels && (
               <>
                 <text
-                  x={row.isBack ? 36 : 36}
-                  y={row.y + 4}
+                  x="60"
+                  y={row.y + 3.8}
                   textAnchor="end"
-                  fill={row.isBack ? '#7D6A50' : row.idx === 4 ? '#9A8C78' : '#52493D'}
-                  fontSize="11.5"
+                  fill={row.isAux ? '#9A8C78' : '#52493D'}
+                  fontSize="10.8"
                   fontWeight="700"
                   fontFamily="NanumSquareRound, Gowun Dodum, sans-serif"
                 >
-                  {row.label}
+                  {row.holeLabel}
                 </text>
                 <text
-                  x="96"
-                  y={row.y + 4}
+                  x="110"
+                  y={row.y + 3.8}
                   textAnchor="start"
-                  fill={closed ? closedColor : '#8A7D6B'}
-                  fontSize="11"
+                  fill={row.isAux ? '#8F8270' : closed ? closedColor : '#7E7261'}
+                  fontSize={row.isAux ? '9.8' : '10.6'}
                   fontWeight="700"
                   fontFamily="NanumSquareRound, Gowun Dodum, sans-serif"
                 >
-                  {closed ? '막기' : '열기'}
+                  {row.isAux ? row.fingerLabel : `${row.fingerLabel} · ${closed ? '막기' : '열기'}`}
                 </text>
               </>
             )}

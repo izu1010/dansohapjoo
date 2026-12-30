@@ -1,9 +1,10 @@
 export interface PitchInfo {
   index: number;
   name: string;
+  /** 기본 한자 본자 (氵/氵氵는 waterPrefix로 조합 표기) */
   hanja: string;
-  /** 원악보 표기 보조 한자 (예: 청중 沖, 청임 淋) */
-  altHanja?: string;
+  /** 정간보 청성/중청성 삼수변 개수 (0=없음/자체포함, 1=氵, 2=氵氵) */
+  waterPrefix: 0 | 1 | 2;
   isHigh: boolean;
   /** 제1공(뒤 엄지), 제2~5공(앞 위→아래). true = 막기(●), false = 열기(○) */
   holes: [boolean, boolean, boolean, boolean, boolean];
@@ -45,6 +46,8 @@ export interface SyncSettings {
   beatDur: number;
 }
 
+export type ScoreDifficulty = 'normal' | 'lenient';
+
 export interface AppSettings {
   masterVolume: number;
   /** 0~100 (기본 100) */
@@ -52,6 +55,12 @@ export interface AppSettings {
   showJanggu: boolean;
   showCountIn: boolean;
   skipIntroAfterStop: boolean;
+  /** 합주 싱크로율 점수 표시 (기본 ON) */
+  showSyncScore: boolean;
+  /** 박자 판정 난이도: 보통(±220ms) / 관대(±320ms) */
+  scoreDifficulty: ScoreDifficulty;
+  /** 집 연습용 음역·음정 참고 배지 (기본 OFF, 감점 없음) */
+  showRegisterBadge: boolean;
   sync: SyncSettings;
 }
 
@@ -59,7 +68,7 @@ export type PracticeSection = 'all' | 'main' | 'part1' | 'part2';
 
 export type RangeMode = 'all10' | 'basic5';
 
-export type PlaybackSpeed = 0.7 | 0.85 | 1.0;
+export type PlaybackSpeed = 0.7 | 0.85 | 1.0 | 1.25 | 1.5 | 2.0;
 
 /**
  * 출처: 국립국악원 정간보 (경기도 민요 · 세마치장단 8장단 × 3정간 × 3소박 = 총 72소박)
@@ -90,18 +99,22 @@ export const DEFAULT_SETTINGS: AppSettings = {
   showJanggu: true,
   showCountIn: true,
   skipIntroAfterStop: false,
+  showSyncScore: true,
+  scoreDifficulty: 'normal',
+  showRegisterBadge: false,
   sync: { ...DEFAULT_SYNC },
 };
 
-/** 피치 인덱스 (0~9, 아래→위) */
+/** 피치 인덱스 (0~9, 아래→위 · 정악 정간보 기준) */
 export const PITCHES: PitchInfo[] = [
   {
     index: 0,
     name: '중',
     hanja: '仲',
+    waterPrefix: 0,
     isHigh: false,
     holes: [true, true, true, true, false],
-    breathLabel: '부드럽게 · 평취',
+    breathLabel: '평취 · 입술을 편안히\n일정하고 고른 숨',
     breathHint: '뒤1 · 앞2·3·4 막기',
     tip: '지문으로 구멍에 틈이 없게 꾹 막아 주세요.',
   },
@@ -109,9 +122,10 @@ export const PITCHES: PitchInfo[] = [
     index: 1,
     name: '임',
     hanja: '林',
+    waterPrefix: 0,
     isHigh: false,
     holes: [true, true, true, false, false],
-    breathLabel: '부드럽게 · 평취',
+    breathLabel: '평취 · 입술을 편안히\n일정하고 고른 숨',
     breathHint: '뒤1 · 앞2·3 막기',
     tip: '오른손 중지(앞 제4공)만 가볍게 떼어요.',
   },
@@ -119,9 +133,10 @@ export const PITCHES: PitchInfo[] = [
     index: 2,
     name: '무',
     hanja: '無',
+    waterPrefix: 0,
     isHigh: false,
     holes: [true, true, false, false, false],
-    breathLabel: '부드럽게 · 평취',
+    breathLabel: '평취 · 입술을 편안히\n일정하고 고른 숨',
     breathHint: '뒤1 · 앞2 막기',
     tip: '왼손 엄지와 검지 두 손가락으로 막아요.',
   },
@@ -129,9 +144,10 @@ export const PITCHES: PitchInfo[] = [
     index: 3,
     name: '황',
     hanja: '潢',
+    waterPrefix: 0,
     isHigh: false,
     holes: [true, false, false, false, false],
-    breathLabel: '부드럽게 · 평취',
+    breathLabel: '평취 · 입술을 편안히\n일정하고 고른 숨',
     breathHint: '뒤1만 막기',
     tip: '처음 소리 내기 좋은 편안한 음이에요.',
   },
@@ -139,65 +155,69 @@ export const PITCHES: PitchInfo[] = [
     index: 4,
     name: '태',
     hanja: '汰',
+    waterPrefix: 0,
     isHigh: false,
     holes: [false, false, false, false, false],
-    breathLabel: '부드럽게 · 평취',
+    breathLabel: '평취 · 입술을 편안히\n일정하고 고른 숨',
     breathHint: '모두 열기',
     tip: '모든 구멍을 열고 부드럽게 후— 불어 보세요.',
   },
   {
     index: 5,
     name: '청중',
-    hanja: "仲'",
-    altHanja: '沖',
+    hanja: '仲',
+    waterPrefix: 1,
     isHigh: true,
     holes: [true, true, true, true, false],
-    breathLabel: '↑ 강하게 · 역취',
-    breathHint: '뒤1 · 앞2·3·4 막기 (바람 빠르게)',
-    tip: '중 운지 그대로 바람을 더 빠르고 단단하게 모아요.',
+    breathLabel: '역취 · 입술 구멍을 좁혀\n가늘고 빠른 숨 (복식 지지)',
+    breathHint: '뒤1 · 앞2·3·4 막기 (역취)',
+    tip: '중 운지 그대로 입술 구멍을 좁혀 가늘고 빠르게 붑니다.',
   },
   {
     index: 6,
     name: '청임',
-    hanja: "林'",
-    altHanja: '淋',
+    hanja: '淋',
+    waterPrefix: 0,
     isHigh: true,
     holes: [true, true, true, false, false],
-    breathLabel: '↑ 강하게 · 역취',
-    breathHint: '뒤1 · 앞2·3 막기 (바람 빠르게)',
+    breathLabel: '역취 · 입술 구멍을 좁혀\n가늘고 빠른 숨 (복식 지지)',
+    breathHint: '뒤1 · 앞2·3 막기 (역취)',
     tip: '임 운지 그대로 입술 구멍을 작게 모아 불어요.',
   },
   {
     index: 7,
     name: '청무',
-    hanja: "無'",
+    hanja: '無',
+    waterPrefix: 1,
     isHigh: true,
     holes: [true, true, false, false, false],
-    breathLabel: '↑ 강하게 · 역취',
-    breathHint: '뒤1 · 앞2 막기 (바람 빠르게)',
+    breathLabel: '역취 · 입술 구멍을 좁혀\n가늘고 빠른 숨 (복식 지지)',
+    breathHint: '뒤1 · 앞2 막기 (역취)',
     tip: '무 운지 그대로 호흡 속도를 높여 주세요.',
   },
   {
     index: 8,
-    name: '청황',
-    hanja: "潢'",
+    name: '중청황',
+    hanja: '黃',
+    waterPrefix: 2,
     isHigh: true,
     holes: [true, false, false, false, false],
-    breathLabel: '↑ 강하게 · 역취',
-    breathHint: '뒤1만 막기 (바람 빠르게)',
-    tip: '황 운지에서 바람을 강하게 모아 맑게 불어요.',
-    altNote: '일부 단소·교재에서는 청황에 별도 운지를 쓰기도 해요.',
+    breathLabel: '역취 · 입술 구멍을 좁혀\n가늘고 빠른 숨 (복식 지지)',
+    breathHint: '뒤1만 막기 (역취)',
+    tip: '황 운지에서 바람을 가늘고 빠르게 모아 맑게 불어요.',
+    altNote: '악기 제조사·기온에 따라 중청황·중청태는 보조(변형) 운지가 필요할 수 있어요.',
   },
   {
     index: 9,
-    name: '청태',
-    hanja: "汰'",
+    name: '중청태',
+    hanja: '太',
+    waterPrefix: 2,
     isHigh: true,
     holes: [false, false, false, false, false],
-    breathLabel: '↑ 강하게 · 역취',
-    breathHint: '모두 열기 (바람 빠르게)',
-    tip: '태 운지에서 바람을 단단하게 모아 붑니다.',
-    altNote: '일부 단소·교재에서는 청태에 별도 운지를 쓰기도 해요.',
+    breathLabel: '역취 · 입술 구멍을 좁혀\n가늘고 빠른 숨 (복식 지지)',
+    breathHint: '모두 열기 (역취)',
+    tip: '태 운지에서 복식 지지와 함께 가늘고 빠른 숨으로 붑니다.',
+    altNote: '악기 제조사·기온에 따라 중청황·중청태는 보조(변형) 운지가 필요할 수 있어요.',
   },
 ];
 
@@ -331,6 +351,18 @@ export function loadSavedSettings(): AppSettings {
         typeof parsed.skipIntroAfterStop === 'boolean'
           ? parsed.skipIntroAfterStop
           : DEFAULT_SETTINGS.skipIntroAfterStop,
+      showSyncScore:
+        typeof parsed.showSyncScore === 'boolean'
+          ? parsed.showSyncScore
+          : DEFAULT_SETTINGS.showSyncScore,
+      scoreDifficulty:
+        parsed.scoreDifficulty === 'lenient' || parsed.scoreDifficulty === 'normal'
+          ? parsed.scoreDifficulty
+          : DEFAULT_SETTINGS.scoreDifficulty,
+      showRegisterBadge:
+        typeof parsed.showRegisterBadge === 'boolean'
+          ? parsed.showRegisterBadge
+          : DEFAULT_SETTINGS.showRegisterBadge,
       sync: {
         mainStart:
           typeof parsed.sync?.mainStart === 'number'
